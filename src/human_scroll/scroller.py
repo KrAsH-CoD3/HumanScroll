@@ -70,6 +70,7 @@ class HumanScroller:
         self,
         page: Page,
         config: ScrollConfig | None = None,
+        timezone_id: str | None = None,
         cursor_x: float | None = None,
         cursor_y: float | None = None,
     ):
