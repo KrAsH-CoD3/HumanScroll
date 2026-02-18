@@ -1,0 +1,30 @@
+"""human_scroll — Human-like scrolling for Playwright."""
+
+from .content import ContentDeduplicator, detect_content_features, estimate_reading_time
+from .fatigue import FatigueModel
+from .jitter import OUJitter
+from .models import ScrollConfig, ScrollEvent
+from .scroller import HumanScroller
+from .trajectory import (
+    gaussian_distance,
+    min_jerk_pos,
+    min_jerk_vel,
+    speed_multiplier,
+    weibull_pause,
+)
+
+__all__ = [
+    "HumanScroller",
+    "ScrollConfig",
+    "ScrollEvent",
+    "OUJitter",
+    "FatigueModel",
+    "ContentDeduplicator",
+    "detect_content_features",
+    "estimate_reading_time",
+    "gaussian_distance",
+    "min_jerk_pos",
+    "min_jerk_vel",
+    "speed_multiplier",
+    "weibull_pause",
+]

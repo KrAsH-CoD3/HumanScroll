@@ -1,0 +1,6 @@
+scroll
+__pycache__
+*.egg-info
+imgs
+.venv
+.env

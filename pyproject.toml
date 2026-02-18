@@ -1,0 +1,34 @@
+[project]
+name = "humanscroll"
+version = "0.1.0"
+description = "Human-like scrolling for patchright[playwright] automation with anti-detection features"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "KrAsH-C0D3" }]
+keywords = ["playwright", "automation", "scrolling", "anti-detection", "behavioral-biometrics"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Testing",
+    "Topic :: Internet :: WWW/HTTP :: Browsers",
+]
+dependencies = [
+    "tzdata",
+    "patchright>=1.45.0"
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# Pyrefly header
+[tool.pyrefly]
+
+#### configuring what to type check and where to import from
+project-includes = ["src"]
+search-path = ["src"]
