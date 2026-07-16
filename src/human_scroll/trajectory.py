@@ -29,17 +29,17 @@ def min_jerk_vel(t_norm: float) -> float:
 # ── Statistical distributions ────────────────────────────────────────
 
 def gaussian_distance(mean: float = 180.0, std: float = 40.0, min_dist: float = 50.0) -> float:
-    """Truncated Gaussian scroll distance (§2)."""
+    """Truncated Gaussian scroll distance."""
     return max(min_dist, random.gauss(mean, std))
 
 
 def weibull_pause(scale: float = 0.6, shape: float = 1.8, max_pause: float = 5.0) -> float:
-    """Weibull-distributed pause duration (§2)."""
+    """Weibull-distributed pause duration."""
     return min(random.weibullvariate(scale, shape), max_pause)
 
 
 def speed_multiplier(position: float) -> float:
-    """U-shaped speed curve for long articles (§6).
+    """U-shaped speed curve for long articles.
 
     Slower at start/end, faster through middle.
     """

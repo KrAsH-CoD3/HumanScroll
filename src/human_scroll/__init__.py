@@ -3,7 +3,7 @@
 from .content import ContentDeduplicator, detect_content_features, estimate_reading_time
 from .fatigue import FatigueModel
 from .jitter import OUJitter
-from .models import ScrollConfig, ScrollEvent
+from .models import ScrollConfig, ScrollContext, ScrollDirection, ScrollEvent
 from .scroller import HumanScroller
 from .trajectory import (
     gaussian_distance,
@@ -16,6 +16,8 @@ from .trajectory import (
 __all__ = [
     "HumanScroller",
     "ScrollConfig",
+    "ScrollContext",
+    "ScrollDirection",
     "ScrollEvent",
     "OUJitter",
     "FatigueModel",
