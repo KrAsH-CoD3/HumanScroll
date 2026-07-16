@@ -19,7 +19,9 @@ class OUJitter:
     sigma : volatility — magnitude of random fluctuations
     dt    : time step (1/60 ≈ 16.6ms for 60Hz)
     fatigue_factor  : scales volatility (tired hand = more jitter)
-    hand_dominance  : slight directional bias (-0.5 to 0.5)
+    hand_dominance  : biases VARIABILITY in one direction (-1.0 to 1.0),
+                      NOT position. A right-dominant hand has slightly more
+                      rightward variability, not a constant rightward drift.
     """
 
     def __init__(
@@ -46,10 +48,12 @@ class OUJitter:
         theta_adj = self.theta / (1.0 + self.fatigue_factor * 0.3)
 
         dx = theta_adj * (self.mu - self.x) * self.dt
-        dx += self.sigma * math.sqrt(self.dt) * random.gauss(0, 1)
 
-        # Hand dominance adds slight directional bias
-        dx += self.hand_dominance * 0.1 * self.dt
+        # Hand dominance biases VARIABILITY, not position.
+        # Right-dominant hand: slightly larger positive excursions.
+        # Left-dominant hand: slightly larger negative excursions.
+        sigma_adj = self.sigma * (1.0 + self.hand_dominance * 0.15)
+        dx += sigma_adj * math.sqrt(self.dt) * random.gauss(0, 1)
 
         self.x += dx
         return self.x
