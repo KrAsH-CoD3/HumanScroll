@@ -9,7 +9,11 @@ class FatigueModel:
     """Tracks cumulative scroll fatigue and auto-recovers during idle gaps.
 
     Fatigue increases scroll pauses, decreases speed, and increases variability
-    over the course of a session.  Idle gaps >5s trigger partial recovery.
+    over the course of a session. Idle gaps >5s trigger partial recovery.
+
+    NOTE: tick() must be called explicitly once per scroll event, NOT inside
+    current_multipliers(), to avoid double-counting when multipliers are
+    queried multiple times per event.
     """
 
     def __init__(self, decay_rate: float = 0.0001):
@@ -17,21 +21,30 @@ class FatigueModel:
         self.decay_rate = decay_rate
         self._last_tick: float = time.perf_counter()
 
-    def _tick(self) -> None:
-        """Auto-detect idle gaps >5s and apply partial recovery."""
+    def tick(self) -> None:
+        """Call once per scroll event to advance fatigue state.
+
+        Auto-detects idle gaps >5s and applies partial recovery before
+        incrementing the scroll counter.
+        """
         now = time.perf_counter()
         gap = now - self._last_tick
         self._last_tick = now
 
-        if gap > 5.0:  # Idle detected
-            recovery = gap / 300  # 5 min = full recovery
-            self.scroll_count = max(0, self.scroll_count - int(recovery * 5000))
+        if gap > 5.0:
+            # 300s idle = full recovery (scroll_count → 0)
+            recovery_ratio = min(1.0, gap / 300.0)
+            self.scroll_count = max(
+                0, self.scroll_count - int(recovery_ratio * self.scroll_count)
+            )
 
         self.scroll_count += 1
 
     def current_multipliers(self) -> dict[str, float]:
-        """Return speed / pause / variability multipliers based on fatigue."""
-        self._tick()
+        """Return speed / pause / variability multipliers based on fatigue.
+
+        Does NOT advance the fatigue state — call tick() separately.
+        """
         fatigue = min(0.3, self.scroll_count * self.decay_rate)
         return {
             "speed": 1.0 - fatigue * 0.5,

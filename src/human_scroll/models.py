@@ -4,11 +4,41 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass
+from enum import StrEnum
+
+
+class ScrollContext(StrEnum):
+    """Reading behavior mode for scroll methods.
+
+    Controls pause duration, scroll speed, and content interaction.
+    """
+
+    READING = "reading"
+    """Normal reading — full word-by-word reading pauses (~238 wpm)."""
+
+    SCANNING = "scanning"
+    """Quick scan — short fixations on headlines and key phrases (~700 wpm)."""
+
+    SKIMMING = "skimming"
+    """Very fast skim — minimal pauses, mostly layout awareness (~1500 wpm)."""
+
+    HESITATING = "hesitating"
+    """Uncertain browsing — micro-movements, erratic short scrolls."""
+
+
+class ScrollDirection(StrEnum):
+    """Scroll direction for trackpad and mouse simulations."""
+
+    UP = "up"
+    """Scroll toward the top of the page."""
+
+    DOWN = "down"
+    """Scroll toward the bottom of the page."""
 
 
 @dataclass
 class ScrollConfig:
-    """All tunable parameters for the scroller. §8 of research."""
+    """All tunable parameters for the scroller."""
 
     # Distance (Gaussian)
     distance_mean: float = 180.0
@@ -38,11 +68,11 @@ class ScrollConfig:
     enable_fatigue: bool = True
     fatigue_decay_rate: float = 0.0001
     
-    # Trackpad / Kinetic Specifics (§7)
+    # Trackpad / Kinetic Specifics
     kinetic_friction_range: tuple = (0.965, 0.985) # Longer coasting for trackpads
     trackpad_accel_range: tuple = (12.0, 18.0)    # Snappier trackpad flicks
     
-    # Biometric Personalization (§3.2)
+    # Biometric Personalization
     hand_dominance: float = 0.2  # -1.0 (Left) to 1.0 (Right) bias scale
 
 
