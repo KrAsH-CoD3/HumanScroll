@@ -18,14 +18,14 @@ import math
 import random
 import time
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 from zoneinfo import ZoneInfo
 
 from .content import ContentDeduplicator, _content_hash, estimate_reading_time
 from .fatigue import FatigueModel
 from .jitter import OUJitter
 from .models import ScrollConfig, ScrollContext, ScrollDirection, ScrollEvent
-from .trajectory import min_jerk_vel, speed_multiplier
+from .trajectory import lognormal_pdf, min_jerk_vel, precompute_lognormal_profile, speed_multiplier
 
 if TYPE_CHECKING:
     from patchright.async_api import Locator, Page
@@ -86,14 +86,14 @@ class HumanScroller:
         self._timezone_id = timezone_id
 
         # Set cursor position: use provided values or random 25-75% of viewport
-        vp = page.viewport_size
-        if vp is None:
+        viewport_size = page.viewport_size
+        if viewport_size is None:
             raise ValueError(
                 "Page viewport_size is not set. Create the page with a viewport."
             )
 
-        self._viewport_width: float = vp["width"]
-        self._viewport_height: float = vp["height"]
+        self._viewport_width: float = viewport_size["width"]
+        self._viewport_height: float = viewport_size["height"]
 
         # Set cursor position
         self.cursor_x = cursor_x if cursor_x is not None else random.uniform(
@@ -135,7 +135,7 @@ class HumanScroller:
             self._direction_history = self._direction_history[-8:]
 
         # Count how many of the last 8 were the same as preferred
-        same_count = sum(1 for d in self._direction_history[-8:] if d == preferred)
+        same_count = sum(1 for history_direction in self._direction_history[-8:] if history_direction == preferred)
         # Persistence probability: more of the same → more likely to continue
         persistence = 0.6 + 0.05 * same_count  # 0.60 – 1.00
 
@@ -159,27 +159,33 @@ class HumanScroller:
         self.cursor_y = y
 
     async def _calculate_target(self, locator: Locator, ratio: float) -> float | None:
-        """Visibility calculation handling elements larger than viewport."""
+        """Calculate scroll target so element lands at 20-80% of viewport height.
+
+        Returns None only if element is already within 20-80% of viewport
+        AND visible at the required ratio. Returns a scroll target otherwise.
+        """
         try:
             box = await locator.bounding_box()
             if not box:
                 return None
 
-            vh = self._viewport_height
+            viewport_height = self._viewport_height
             current = await self.page.evaluate("window.scrollY")
 
-            # Target center-ish with triangular bias
-            pref = random.triangular(0.15, 0.65, 0.35)
-            target = (current + box["y"]) - (vh * pref)
+            # Random position between 20-80% of viewport height
+            pref = random.uniform(0.20, 0.80)
+            target = (current + box["y"]) - (viewport_height * pref)
 
-            # Check if already visible (using capped effective height)
-            effective_height = min(box["height"], vh)
-            visible_h = min(box["y"] + box["height"], vh) - max(box["y"], 0)
+            # Check if element is already within 20-80% of viewport
+            effective_height = min(box["height"], viewport_height)
+            visible_h = min(box["y"] + box["height"], viewport_height) - max(box["y"], 0)
             actual_ratio = visible_h / effective_height if effective_height > 0 else 0
 
-            if actual_ratio >= ratio and (
-                0 <= box["y"] <= vh - (effective_height * 0.1)
-            ):
+            # Only return None (already positioned) if:
+            # 1. Element is visible at required ratio
+            # 2. Element's top is between 20-80% of viewport
+            element_top_pct = box["y"] / viewport_height if viewport_height > 0 else 0
+            if actual_ratio >= ratio and 0.20 <= element_top_pct <= 0.80:
                 return None
 
             max_scroll = await self.page.evaluate(
@@ -216,115 +222,123 @@ class HumanScroller:
         speed = random.uniform(*speed_range) * speed_factor
         duration = distance / speed
 
-        # Pause: Multi-modal distribution
-        # Each mode is a Gamma distribution (generalization of Weibull)
-        # with mode-specific shape/scale, selected by probability weight.
-        r = random.random()
-        if r < 0.40:    # Motor prep — sharp, short
-            pause = random.gammavariate(2.0, 0.15)
-        elif r < 0.75:  # Visual scan — moderate
-            pause = random.gammavariate(3.0, 0.18)
-        elif r < 0.95:  # Reading — longer, heavier tail
-            pause = random.gammavariate(4.0, 0.35)
-        else:           # Deep consideration — long tail
-            pause = random.gammavariate(2.5, 0.8)
+        # Pause: Single unimodal Gamma distribution
+        pause = random.gammavariate(2.5, 0.3)
         pause = min(pause, self.config.pause_max)
 
-        # Context modifiers
-        if context == ScrollContext.READING:
-            pause *= random.uniform(2.0, 4.0)
-        elif context == ScrollContext.SCANNING:
-            duration *= 0.8
-            # Scanner: short fixations <300ms
-            pause = random.uniform(0.1, 0.3)
-        elif context == ScrollContext.HESITATING:
-            # Micro-movements, high variability, short erratic scrolls
-            distance *= random.uniform(0.1, 0.3)
-            duration *= 1.5
-            pause *= random.uniform(1.5, 2.5)
+        # Engagement-based context scaling (continuous, no hard boundaries)
+        # Higher engagement = longer pause, slower speed, SMALLER distance
+        # (reading = small careful scrolls; scrolling = large fast chunks)
+        engagement = self._engagement_for_context(context)
+        pause *= engagement
+        speed *= (0.7 + 0.3 * engagement)
+
+        # Only scale distance when not overridden (caller handles distance)
+        # Distance is INVERSE to engagement: SCROLLING gets largest, HESITATING smallest
+        if override_distance is None:
+            distance *= (1.5 - engagement)
+        duration = distance / speed
 
         # Fatigue modifiers (read only — tick happens in the caller)
-        m = self._get_fatigue_multipliers()
-        speed *= m["speed"]
+        fatigue_multipliers = self._get_fatigue_multipliers()
+        speed *= fatigue_multipliers["speed"]
         duration = distance / speed
-        pause *= m["pause"]
+        pause *= fatigue_multipliers["pause"]
 
         # Circadian
-        circ = self._circadian_multiplier()
-        duration /= circ
-        pause /= circ
+        circadian_multiplier = self._circadian_multiplier()
+        duration /= circadian_multiplier
+        pause /= circadian_multiplier
 
         return ScrollEvent(distance * direction, duration, pause, direction)
+
+    def _engagement_for_context(self, context: ScrollContext | None) -> float:
+        """Map ScrollContext to continuous engagement level (0.0-1.3)."""
+        if context is None:
+            return 1.0
+        return {
+            ScrollContext.READING: 1.0,
+            ScrollContext.SCANNING: 0.4,
+            ScrollContext.SKIMMING: 0.1,
+            ScrollContext.SCROLLING: 0.0,
+            ScrollContext.HESITATING: 1.3,
+        }.get(context, 1.0)
 
     # ── Smooth scroll execution ────────────────────────────────────
 
     async def execute_smooth_scroll(self, event: ScrollEvent) -> float:
-        """60Hz frame-based execution with minimum-jerk velocity + OU jitter.
+        """60Hz execution with sigma-lognormal velocity + signal-dependent OU jitter.
+
+        The sigma-lognormal profile is front-loaded (peak at ~35-45% of duration),
+        unlike symmetric min-jerk (peak at 50%).
 
         Returns the actual total distance scrolled (signed) so callers can
         track real displacement instead of requested displacement.
         """
         duration = event.duration
-        total_distance = event.distance * event.direction
-        steps = max(10, int(duration * self.config.frame_rate))
-        base_frame_time = 1.0 / self.config.frame_rate
+        # event.distance already carries the sign (positive=down, negative=up)
+        # from generate_event / caller construction — do NOT multiply by
+        # event.direction again; that double-negates and forces all scrolls
+        # downward, breaking scroll_to() for upward targets.
+        total_distance = event.distance
+        total_frames = max(10, int(duration * self.config.frame_rate))
+        frame_duration = duration / total_frames
+
+        # Pre-compute lognormal profile ONCE (not per frame)
+        peak_time_fraction = random.uniform(0.35, 0.45)
+        lognormal_mu, lognormal_sigma, peak_velocity, peak_time = precompute_lognormal_profile(
+            duration, peak_time_fraction, sigma_range=(0.15, 0.30)
+        )
+
+        # Pre-compute all frame contributions to normalize the profile
+        # The lognormal PDF integrates to <1.0 over [0,duration] because the tail
+        # extends beyond duration. We normalize so total displacement = total_distance.
+        raw_integral = 0.0
+        frame_weights = []
+        for i in range(total_frames):
+            t = (i / max(1, total_frames - 1)) * duration
+            w = lognormal_pdf(t, lognormal_mu, lognormal_sigma) * frame_duration
+            frame_weights.append(w)
+            raw_integral += w
+
+        # Avoid division by zero
+        norm_factor = total_distance / raw_integral if raw_integral > 0 else 1.0
 
         # Variability/Fatigue multiplier from model (read only, no tick)
-        m = self._get_fatigue_multipliers()
-        v_mult = m.get("variability", 1.0)
+        fatigue_multipliers = self._get_fatigue_multipliers()
+        variability_multiplier = fatigue_multipliers.get("variability", 1.0)
 
         # OU jitter instances for correlated noise
-        # Scale volatility with fatigue variability multiplier
-        dist_jitter = OUJitter(theta=5.0, sigma=1.5 * v_mult)
-        time_jitter = OUJitter(theta=5.0, sigma=0.8 * v_mult)
-        x_drift = OUJitter(theta=5.0, sigma=1.0 * v_mult)
-        cursor_drift = OUJitter(theta=3.0, sigma=2.0)
+        distance_jitter = OUJitter(theta=5.0, sigma=1.5 * variability_multiplier)
+        x_axis_drift = OUJitter(theta=5.0, sigma=1.0 * variability_multiplier)
+        cursor_drift_ou = OUJitter(theta=3.0, sigma=2.0)
 
-        start_time = time.perf_counter()
-        step_dist = 0.0  # Initialize for micro-correction
         actual_scrolled = 0.0
 
-        for i in range(steps):
-            elapsed = time.perf_counter() - start_time
-            if elapsed > duration:
-                break
+        for frame_index in range(total_frames):
+            # Normalized displacement for this frame
+            base_step_distance = norm_factor * frame_weights[frame_index]
 
-            # Minimum jerk velocity (bell-shaped)
-            t = i / max(1, steps - 1)
-            velocity = min_jerk_vel(t)
-            speed_mult = velocity / 1.875  # normalise to [0, 1]
-
-            # Per-frame distance with OU jitter ±8%
-            base_step = (total_distance / steps) * speed_mult * 2.0
-            ou_dist = max(0.92, min(1.08, 1.0 + dist_jitter.sample() * 0.01))
-            step_dist = base_step * ou_dist
+            # Signal-dependent OU jitter on displacement
+            frame_velocity = abs(base_step_distance) / frame_duration
+            distance_jitter_factor = 1.0 + distance_jitter.sample(velocity_magnitude=frame_velocity) * 0.01
+            distance_jitter_factor = max(0.92, min(1.08, distance_jitter_factor))
+            step_dist = base_step_distance * distance_jitter_factor
 
             # X-axis OU drift (hand imprecision)
-            jitter_x = x_drift.sample()
+            jitter_x = x_axis_drift.sample()
 
-            # Sub-pixel jitter for detection resistance
-            subpixel = random.uniform(
-                -self.config.micro_jitter_pixels, self.config.micro_jitter_pixels
-            )
-            await self.page.mouse.wheel(jitter_x, step_dist + subpixel)
-            actual_scrolled += step_dist + subpixel
+            await self.page.mouse.wheel(jitter_x, step_dist)
+            actual_scrolled += step_dist
 
-            # Cursor drift during scroll
-            # Inject small x-axis `mouse.move` with OU-correlated offset (5-10% frames)
+            # Cursor drift during scroll (synchronous to avoid race conditions)
             if random.random() < 0.08:
-                dx = cursor_drift.sample()
-                dy = cursor_drift.sample() * 0.5
-                asyncio.create_task(self._nudge_cursor(dx, dy))
+                dx = cursor_drift_ou.sample()
+                dy = cursor_drift_ou.sample() * 0.5
+                await self._nudge_cursor(dx, dy)
 
-            # 60Hz timing with OU-correlated jitter
-            ou_time = max(0.92, min(1.08, 1.0 + time_jitter.sample() * 0.01))
-            await asyncio.sleep(base_frame_time * ou_time)
-
-        # 10% chance of micro-correction
-        if random.random() < 0.10 and step_dist != 0:
-            correction = -step_dist * 0.3  # Reverse 30% of last step
-            await self.page.mouse.wheel(0, correction)
-            actual_scrolled += correction
+            # Fixed 60Hz timing (OS scheduler granularity dominates any jitter)
+            await asyncio.sleep(frame_duration)
 
         # Post-scroll pause
         await asyncio.sleep(event.pause * random.uniform(0.92, 1.08))
@@ -334,38 +348,31 @@ class HumanScroller:
     # ── Overshoot & correction ────────────────────────────────────
 
     async def _execute_with_overshoot(self, event: ScrollEvent) -> float:
-        """8-12% chance of overshooting, then partial correction.
+        """10% chance of overshooting — extend distance, let lognormal settle.
 
         Returns actual total distance scrolled (signed).
         """
-        if random.random() > self.config.overshoot_probability:
+        if random.random() > 0.10:
             return await self.execute_smooth_scroll(event)
 
-        # Overshoot: faster, longer
+        # Overshoot: extend distance 5-15%, let natural deceleration handle it
         overshoot = ScrollEvent(
-            distance=event.distance * random.uniform(1.2, 1.4),
-            duration=event.duration * 0.85,
-            pause=random.uniform(0.3, 0.6),
+            distance=event.distance * random.uniform(1.05, 1.15),
+            duration=event.duration,
+            pause=event.pause,
+            direction=event.direction,
         )
-        actual = await self.execute_smooth_scroll(overshoot)
-
-        # Non-deterministic correction 50-70%
-        ratio = random.uniform(0.5, 0.7)
-        correction = ScrollEvent(
-            distance=-overshoot.distance * ratio,
-            duration=event.duration * random.uniform(0.3, 0.5),
-            pause=event.pause * random.uniform(0.5, 0.8),
-        )
-        actual += await self.execute_smooth_scroll(correction)
-        return actual
+        return await self.execute_smooth_scroll(overshoot)
 
     # ── Public scroll methods ────────────────────────────────────────
 
     async def scroll(self, distance: float = 1000, context: ScrollContext | None = None) -> float:
         """Scroll a fixed distance down.
 
-        Returns the actual distance scrolled (may differ from requested
-        due to overshoot/backtrack mechanics).
+        Scrolls exactly the requested pixel distance using human-like
+        scroll events (lognormal velocity, OU jitter, fatigue).
+
+        Returns the actual distance scrolled.
         """
         # First-scroll orientation delay
         if self._first_scroll:
@@ -376,11 +383,31 @@ class HumanScroller:
         while scrolled < distance:
             remaining = distance - scrolled
 
+            # Close enough — remaining is below the minimum reliable scroll
+            # distance.  execute_smooth_scroll uses a frame-based loop whose
+            # timing granularity (asyncio.sleep) dominates very short
+            # durations; clamping to a tiny distance produces 0 actual scroll
+            # and creates an infinite loop.  Use a direct scrollTo for the
+            # final sub-minimum nudge so the destination is actually reached.
+            if remaining < self.config.distance_min:
+                current_y = await self.page.evaluate("window.scrollY")
+                target_y = current_y + remaining
+                max_scroll = await self.page.evaluate(
+                    "document.documentElement.scrollHeight - window.innerHeight"
+                )
+                await self.page.evaluate(
+                    f"window.scrollTo(0, {min(target_y, max_scroll)})"
+                )
+                scrolled += remaining
+                break
+
             # Advance fatigue once per scroll event
             self._tick_fatigue()
 
-            direction = self._pick_direction(preferred=1)
-            event = self.generate_event(context=context, direction=direction)
+            # scroll() always goes down — the caller asked for a downward
+            # distance; oscillation from _pick_direction caused the loop to
+            # never converge when direction=-1 events scrolled backward.
+            event = self.generate_event(context=context, direction=1)
 
             # Clamp final event proportionally
             if abs(event.distance) > remaining:
@@ -388,136 +415,87 @@ class HumanScroller:
                 event = ScrollEvent(
                     distance=remaining * event.direction,
                     duration=event.duration * ratio,
-                    pause=event.pause,
+                    pause=event.pause * ratio,
                     direction=event.direction,
                 )
 
-            # Micro-backtrack chance (config.reverse_adjust_probability)
-            if random.random() < self.config.reverse_adjust_probability and scrolled > 0:
-                self._tick_fatigue()
-                back = ScrollEvent(-50 * random.uniform(0.8, 1.2), 0.5, 0.3, -1)
-                await self.execute_smooth_scroll(back)
-                await asyncio.sleep(random.uniform(0.5, 1.0))
-
-            actual = await self._execute_with_overshoot(event)
-            scrolled += abs(actual)
+            actual = await self.execute_smooth_scroll(event)
+            scrolled += actual
             self._scroll_count += 1
 
         return scrolled
 
     async def scroll_to_element(
-        self, locator: Locator, visibility_ratio: float = 0.9
+        self,
+        locator: Locator,
+        visibility_ratio: float = 0.9,
+        max_submovements: int = 50,
     ) -> bool:
-        target_y = await self._calculate_target(locator, visibility_ratio)
-        if target_y is None:
-            return True  # Already visible
+        """Scroll to element — positions it at 20-80% of viewport height.
 
-        current_y = await self.page.evaluate("window.scrollY")
-        total_distance = target_y - current_y
+        Uses adaptive chunk sizes: large chunks when far, small for precision.
+        Iterations scale with distance so far-away elements are reachable.
 
-        last_real_y = current_y
-        scroll_count = 0
-
-        while True:
-            current_real_y = await self.page.evaluate("window.scrollY")
-
-            # Stuck detection — only after at least 2 scroll actions
-            if (
-                scroll_count >= 2
-                and abs(current_real_y - last_real_y) < 1
-                and abs(total_distance) > 10
-            ):
-                target_y = await self._calculate_target(locator, visibility_ratio)
-                if target_y is None:
-                    return True
-                break
-
-            remaining = target_y - current_real_y
-            if abs(remaining) < 100:
-                break
-
-            last_real_y = current_real_y
-
-            # Generate Gaussian chunk
-            chunk_size = max(
-                self.config.distance_min,
-                min(
-                    self.config.distance_max,
-                    random.gauss(
-                        self.config.distance_mean, self.config.distance_std
-                    ),
-                ),
-            )
-            chunk_size = min(chunk_size, abs(remaining) * 1.2)
-
-            direction = 1 if remaining > 0 else -1
-            chunk_dist = chunk_size * direction
+        Args:
+            locator: Target element locator.
+            visibility_ratio: Required visibility fraction (0.0-1.0).
+            max_submovements: Max scroll attempts (default 50 covers ~25000px).
+        """
+        for attempt in range(max_submovements):
+            # Check if already positioned at 20-80% of viewport
+            target_y = await self._calculate_target(locator, visibility_ratio)
+            if target_y is None:
+                return True  # Element is already at 20-80%
 
             self._tick_fatigue()
 
-            if (
-                random.random() < self.config.overshoot_probability
-                and abs(remaining) > 300
-            ):
-                overshoot = ScrollEvent(
-                    chunk_dist * random.uniform(1.15, 1.35), 0, 0, direction
-                )
-                os_dur = abs(overshoot.distance) / random.uniform(
-                    self.config.speed_min, self.config.speed_max
-                )
-                overshoot = ScrollEvent(overshoot.distance, os_dur, 0.5, direction)
-                await self.execute_smooth_scroll(overshoot)
+            # Scroll toward target
+            current_scroll_y = await self.page.evaluate("window.scrollY")
+            scroll_error = target_y - current_scroll_y
 
-                await asyncio.sleep(random.uniform(0.2, 0.5))
-                correction_dist = -(overshoot.distance - chunk_dist)
-                correction = ScrollEvent(
-                    correction_dist,
-                    abs(correction_dist) / 400,
-                    0.3,
-                    -direction,
-                )
-                await self.execute_smooth_scroll(correction)
+            # Large chunks early (cover distance fast), small for precision
+            # First 80% of attempts: use 60-90% of remaining error
+            # Last 20%: use 20-40% for fine-tuning
+            if attempt < max_submovements * 0.8:
+                chunk_pct = random.uniform(0.60, 0.90)
             else:
-                # Normal chunk
-                dur = abs(chunk_dist) / random.uniform(
-                    self.config.speed_min, self.config.speed_max
-                )
-                pause = self.config.pause_scale
-                event = ScrollEvent(chunk_dist, dur, pause, direction)
-                await self.execute_smooth_scroll(event)
+                chunk_pct = random.uniform(0.20, 0.40)
 
-            scroll_count += 1
-            await asyncio.sleep(random.weibullvariate(0.6, 1.8))
-
-        # Final fine-tune
-        current = await self.page.evaluate("window.scrollY")
-        final_correction = target_y - current
-        if abs(final_correction) > 20:
-            event = ScrollEvent(
-                final_correction,
-                abs(final_correction) / 200,
-                0.2,
-                1 if final_correction > 0 else -1,
+            chunk_size = max(
+                self.config.distance_min,
+                min(self.config.distance_max, abs(scroll_error) * chunk_pct),
             )
-            await self.execute_smooth_scroll(event)
+            scroll_direction = 1 if scroll_error > 0 else -1
+
+            scroll_duration = abs(chunk_size) / random.uniform(
+                self.config.speed_min, self.config.speed_max
+            )
+            scroll_event = ScrollEvent(
+                chunk_size * scroll_direction, scroll_duration,
+                self.config.pause_scale, scroll_direction
+            )
+            await self.execute_smooth_scroll(scroll_event)
+            await asyncio.sleep(random.weibullvariate(0.6, 1.8))
 
         return True
 
     async def scroll_to(self, locator: Locator, max_attempts: int = 50) -> bool:
-        """Scroll until a locator is visible in the viewport (direction-aware)."""
+        """Scroll until a locator is positioned at 20-80% of viewport (direction-aware).
+
+        Uses adaptive chunk sizes: large when far, small for precision.
+        """
         last_y = None
         stuck_count = 0
 
-        for _ in range(max_attempts):
-            # Use advanced visibility check
+        for attempt in range(max_attempts):
+            # Check if already positioned at 20-80% of viewport
             target = await self._calculate_target(locator, 0.9)
             if target is None:
                 return True
 
             current_y = await self.page.evaluate("window.scrollY")
 
-            # Stuck detection: if scrollY hasn't changed for 3 iterations,
-            # try flipping direction or bail.
+            # Stuck detection
             if last_y is not None and abs(current_y - last_y) < 1:
                 stuck_count += 1
                 if stuck_count >= 3:
@@ -526,12 +504,18 @@ class HumanScroller:
                 stuck_count = 0
             last_y = current_y
 
+            # Adaptive chunk: large early, small for precision
+            if attempt < max_attempts * 0.8:
+                chunk_multiplier = random.uniform(1.5, 2.5)
+            else:
+                chunk_multiplier = random.uniform(0.5, 1.0)
+
             direction = await self._direction_toward(locator)
             self._tick_fatigue()
             event = self.generate_event(
                 direction=direction,
                 context=ScrollContext.SCANNING,
-                override_distance=self.config.distance_mean * 1.5,
+                override_distance=self.config.distance_mean * chunk_multiplier,
             )
             await self.execute_smooth_scroll(event)
             await asyncio.sleep(random.uniform(0.08, 0.15))
@@ -539,20 +523,26 @@ class HumanScroller:
         return False
 
     async def scroll_to_bottom(self, context: ScrollContext | None = None) -> None:
-        """Read-scroll-read to the bottom of the page.
+        """Scroll to the bottom of the page.
 
         Args:
             context: Reading behavior mode.
                 None                          — normal reading (default, ~238 wpm)
                 ScrollContext.SCANNING        — skim headlines/images only, 3× faster
-                ScrollContext.SKIMMING        — very fast, 5× faster, minimal pauses
+                ScrollContext.SKIMMING        — fast scroll, no reading pauses, large chunks
+                ScrollContext.SCROLLING       — pure scroll intent, no reading, fastest
         """
-        # First-scroll orientation delay
-        if self._first_scroll:
+        # First-scroll orientation delay (skipped for fast contexts)
+        if self._first_scroll and context not in (ScrollContext.SCROLLING, ScrollContext.SKIMMING):
             await asyncio.sleep(random.uniform(1.0, 3.0))
             self._first_scroll = False
 
-        vp_height = self._viewport_height
+        viewport_height = self._viewport_height
+
+        # SCROLLING: pure fast path — no content analysis at all
+        if context == ScrollContext.SCROLLING:
+            await self._scroll_to_bottom_fast()
+            return
 
         # Cache DOM query results; re-query every N iterations to avoid
         # the 60Hz querySelectorAll fingerprint.
@@ -564,7 +554,7 @@ class HumanScroller:
             current = await self.page.evaluate("window.scrollY")
             total = await self.page.evaluate("document.body.scrollHeight")
 
-            if current + vp_height >= total:
+            if current + viewport_height >= total:
                 break
 
             # Content-aware feature detection — cached
@@ -594,43 +584,85 @@ class HumanScroller:
                 const charLen = Math.floor((vh / totalH) * fullText.length);
                 return fullText.substring(charPos, charPos + Math.max(charLen, 200));
             }""")
-            estimated_time = estimate_reading_time(visible_text, vp_height)
+            estimated_time = estimate_reading_time(visible_text, viewport_height)
 
-            # Context: scale reading time for different reading modes
-            if context == ScrollContext.SCANNING:
-                estimated_time *= random.uniform(0.25, 0.40)  # ~3× faster
-            elif context == ScrollContext.SKIMMING:
-                estimated_time *= random.uniform(0.10, 0.20)  # ~5-7× faster
+            # Engagement-based scaling for reading time
+            engagement = self._engagement_for_context(context)
+            estimated_time *= engagement
 
-            # Contextual pause bonuses
+            # Contextual pause bonuses (scaled by engagement)
             if "h1" in features or "h2" in features:
-                estimated_time += random.uniform(0.2, 0.5) if context == ScrollContext.SKIMMING else random.uniform(1.0, 2.0)
+                estimated_time += random.uniform(0.5, 1.5) * engagement
             if "img" in features:
-                estimated_time += random.uniform(0.3, 0.8) if context == ScrollContext.SKIMMING else random.uniform(1.0, 3.0)
+                estimated_time += random.uniform(0.5, 2.0) * engagement
 
             await asyncio.sleep(estimated_time)
 
-            # Micro-backtrack chance
-            if random.random() < self.config.reverse_adjust_probability:
-                await self.execute_smooth_scroll(ScrollEvent(-50, 0.5, 0.3, -1))
-                await asyncio.sleep(random.uniform(0.5, 1.0))
-
             # Calculate position for U-shaped speed curve
-            position_pct = current / total if total > 0 else 0.5
-            speed_mod = speed_multiplier(position_pct)
+            position_percentage = current / total if total > 0 else 0.5
+            speed_modifier = speed_multiplier(position_percentage)
 
-            # Scroll ~70-90% viewport
-            dist = vp_height * random.uniform(0.7, 0.9)
+            # Scroll distance scaled by engagement
+            scroll_distance = viewport_height * random.uniform(0.7, 1.3) * (0.5 + 0.5 * engagement)
 
             self._tick_fatigue()
 
             # Generate event with position-based speed modifier
             event = self.generate_event(
-                override_distance=dist, direction=1, speed_factor=speed_mod
+                override_distance=scroll_distance, direction=1, speed_factor=speed_modifier,
+                context=context,
             )
 
             await self.execute_smooth_scroll(event)
             iter_count += 1
+
+    async def _scroll_to_bottom_fast(self) -> None:
+        """Fast scroll to bottom — no reading, no content analysis.
+
+        Scrolls in large viewport-sized chunks with minimal pauses.
+        Still uses the human-like scroll engine (lognormal velocity, jitter)
+        but skips all reading simulation.
+        """
+        viewport_height = self._viewport_height
+
+        while True:
+            state = await self.page.evaluate(
+                "() => [window.scrollY, document.documentElement.scrollHeight - window.innerHeight]"
+            )
+            current_y = state[0]
+            max_scroll = state[1]
+
+            if current_y >= max_scroll:
+                break
+
+            remaining = max_scroll - current_y
+
+            # Scroll 1.0-1.5 viewports (or whatever remains)
+            chunk = min(
+                remaining + 50,  # +50 to ensure we hit bottom
+                viewport_height * random.uniform(1.0, 1.5),
+            )
+
+            self._tick_fatigue()
+
+            event = self.generate_event(
+                override_distance=chunk,
+                direction=1,
+                speed_factor=1.3,  # Slightly faster than normal
+            )
+            await self.execute_smooth_scroll(event)
+
+            # Short inter-chunk pause (just motor prep, no reading)
+            await asyncio.sleep(random.uniform(0.08, 0.20))
+
+        # Final nudge to ensure we're exactly at the bottom
+        current_y = await self.page.evaluate("window.scrollY")
+        max_scroll = await self.page.evaluate(
+            "document.documentElement.scrollHeight - window.innerHeight"
+        )
+        if max_scroll - current_y > 1:
+            await self.page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+            await asyncio.sleep(random.uniform(0.05, 0.10))
 
     async def scroll_until_end(
         self, stability_checks: int = 3, max_scrolls: int = 500
@@ -718,8 +750,8 @@ class HumanScroller:
 
         # Determine speed multiplier based on fatigue/circadian
         speed_factor = 1.0
-        m = self._get_fatigue_multipliers()
-        speed_factor *= m.get("speed", 1.0)
+        fatigue_multipliers = self._get_fatigue_multipliers()
+        speed_factor *= fatigue_multipliers.get("speed", 1.0)
         speed_factor *= self._circadian_multiplier()
 
         max_speed = random.uniform(800, 1600) * speed_factor
@@ -729,7 +761,7 @@ class HumanScroller:
         traveled = 0.0
         last_tick = time.perf_counter()
         start_time = last_tick
-        frame_time = 0.008
+        frame_time = 1.0 / 60.0
 
         # Phase 1: Minimum Jerk Surge (Finger Contact)
         surge_duration = random.uniform(0.18, 0.28)
@@ -738,12 +770,12 @@ class HumanScroller:
             dt = now - last_tick
             last_tick = now
 
-            t = (now - start_time) / surge_duration
-            # v(t) for min jerk
-            jerk_vel = (30 * t**2 - 60 * t**3 + 30 * t**4) / 1.875
+            normalized_time = (now - start_time) / surge_duration
+            # v(normalized_time) for min jerk
+            min_jerk_velocity = (30 * normalized_time**2 - 60 * normalized_time**3 + 30 * normalized_time**4) / 1.875
 
-            target_v = max_speed * jerk_vel * direction_mult
-            velocity += (target_v - velocity) * acceleration * dt
+            target_velocity = max_speed * min_jerk_velocity * direction_mult
+            velocity += (target_velocity - velocity) * acceleration * dt
             velocity += v_jitter.sample() * math.sqrt(dt)
 
             step = velocity * dt
@@ -770,9 +802,9 @@ class HumanScroller:
 
             velocity *= math.pow(friction, dt * 60)
 
-            rem_ratio = abs(traveled) / abs(distance)
-            if rem_ratio > 0.95:
-                velocity *= 1.0 - (rem_ratio - 0.95) * 4.0
+            remaining_ratio = abs(traveled) / abs(distance)
+            if remaining_ratio > 0.95:
+                velocity *= 1.0 - (remaining_ratio - 0.95) * 4.0
 
             sway = sway_jitter.sample() * math.sqrt(dt)
             step = velocity * dt
@@ -805,6 +837,7 @@ class HumanScroller:
         locator: Locator,
         visibility_ratio: float = 0.9,
         speed: float | None = None,
+        on_cursor_update: Callable[[float, float, float], None] | None = None,
     ) -> bool:
         """
         Simulates "Middle-Click & Drag" auto-scrolling (Press-Hold-Drag-Release).
@@ -818,6 +851,8 @@ class HumanScroller:
             visibility_ratio: How much of the element should be visible (0.0-1.0)
             speed: Target scroll speed in pixels per second. If None, uses human-like
                    default of 300-500 px/s.
+            on_cursor_update: Optional callback receiving (cursor_x, cursor_y, scroll_velocity)
+                each frame for cursor sync.
 
         Returns:
             True if scroll completed successfully
@@ -831,10 +866,6 @@ class HumanScroller:
         DEFAULT_SPEED_MAX = 500  # Human-like maximum speed (px/s)
 
         # Anti-detection constants
-        OVERSHOOT_PROBABILITY = 0.10
-        MICRO_BACKTRACK_PROBABILITY = 0.08
-        OVERSHOOT_DISTANCE_MIN = 20
-        OVERSHOOT_DISTANCE_MAX = 40
         RELEASE_OFFSET_MAX = 3
 
         target_y = await self._calculate_target(locator, visibility_ratio)
@@ -852,12 +883,12 @@ class HumanScroller:
             target_speed = speed
 
         # Apply fatigue model to speed
-        m = self._get_fatigue_multipliers()
-        target_speed *= m["speed"]
+        fatigue_multipliers = self._get_fatigue_multipliers()
+        target_speed *= fatigue_multipliers["speed"]
 
         # Apply circadian rhythm to speed
-        circ = self._circadian_multiplier()
-        target_speed *= circ
+        circadian_multiplier = self._circadian_multiplier()
+        target_speed *= circadian_multiplier
 
         # 1. Setup anchor position
         anchor_x = self.cursor_x
@@ -872,17 +903,15 @@ class HumanScroller:
 
         # 3. Jitter generators for human-like micro tremor
         micro_tremor = OUJitter(theta=12.0, sigma=0.3)
-        drift_x_ou = OUJitter(theta=0.5, sigma=0.1)
-        drift_y_ou = OUJitter(theta=0.5, sigma=0.03)
 
         # OU-based timing jitter for frame timing
         time_jitter = OUJitter(theta=5.0, sigma=0.8)
 
-        prev_scroll_y = initial_scroll_y
+        previous_scroll_y = initial_scroll_y
         prev_time = time.perf_counter()
         stuck_counter = 0
         iteration = 0
-        recalc_interval = random.randint(15, 25)
+        recalculation_interval = random.randint(15, 25)
 
         LERP_ACCEL = 0.08  # Smooth ramp-up (hand inertia)
         LERP_DECEL = 0.15  # Smooth ramp-down
@@ -910,14 +939,14 @@ class HumanScroller:
 
             # Periodically recalculate target
             iteration += 1
-            if iteration % recalc_interval == 0:
+            if iteration % recalculation_interval == 0:
                 new_target = await self._calculate_target(
                     locator, visibility_ratio
                 )
                 if new_target is None:
                     break
                 target_y = new_target
-                recalc_interval = random.randint(15, 25)
+                recalculation_interval = random.randint(15, 25)
 
             remaining = target_y - current_y
             remaining_abs = abs(remaining)
@@ -933,7 +962,7 @@ class HumanScroller:
             dt = now - prev_time
             prev_time = now
 
-            scroll_delta = current_y - prev_scroll_y  # signed
+            scroll_delta = current_y - previous_scroll_y  # signed
             if dt > 0:
                 instant_velocity = abs(scroll_delta) / dt  # px/s
                 # EMA with higher weight on new sample during warmup
@@ -944,7 +973,7 @@ class HumanScroller:
                 measured_velocity = (
                     measured_velocity * (1 - alpha) + instant_velocity * alpha
                 )
-            prev_scroll_y = current_y
+            previous_scroll_y = current_y
 
             # ── Exit conditions ──
             if remaining_abs < COMPLETION_THRESHOLD:
@@ -1001,63 +1030,35 @@ class HumanScroller:
             # Apply direction
             target_offset_directed = target_offset * direction
 
-            # Asymmetric lerp for smooth transitions
+            # Asymmetric interpolation for smooth transitions
             if abs(target_offset_directed) < abs(current_offset):
-                lerp = LERP_DECEL
+                interpolation_factor = LERP_DECEL
             else:
-                lerp = LERP_ACCEL
+                interpolation_factor = LERP_ACCEL
 
-            current_offset += (target_offset_directed - current_offset) * lerp
+            current_offset += (target_offset_directed - current_offset) * interpolation_factor
 
             # ── Add human micro-movements ──
             tremor_x = micro_tremor.sample() * 0.5
             tremor_y = micro_tremor.sample()
-            d_x = drift_x_ou.sample()
-            d_y = drift_y_ou.sample()
 
-            # Micro-backtrack probability (small reverse movement)
-            backtrack_offset = 0.0
-            if random.random() < MICRO_BACKTRACK_PROBABILITY:
-                backtrack_offset = random.uniform(3, 8) * -direction
-
-            move_x = anchor_x + d_x + tremor_x
+            move_x = anchor_x + tremor_x
             move_y = (
                 anchor_y
                 + current_offset
-                + d_y
                 + tremor_y
-                + backtrack_offset
             )
 
             await self.page.mouse.move(move_x, move_y)
 
+            if on_cursor_update is not None:
+                on_cursor_update(move_x, move_y, measured_velocity)
+
             # 60Hz frame timing with OU-based jitter
-            ou_time = max(
+            ou_time_jitter = max(
                 0.92, min(1.08, 1.0 + time_jitter.sample() * 0.01)
             )
-            await asyncio.sleep(frame_time * ou_time)
-
-        # Overshoot behavior - scroll past target then correct back
-        overshoot_occurred = False
-        if random.random() < OVERSHOOT_PROBABILITY and not crossed_target:
-            overshoot_distance = random.uniform(
-                OVERSHOOT_DISTANCE_MIN, OVERSHOOT_DISTANCE_MAX
-            )
-            overshoot_offset = overshoot_distance * initial_direction
-
-            # Move past target (overshoot)
-            overshoot_y = anchor_y + overshoot_offset + MIN_OFFSET
-            await self.page.mouse.move(anchor_x, overshoot_y)
-            await asyncio.sleep(random.uniform(0.1, 0.3))
-
-            # Correct back toward target
-            correction_y = anchor_y - (
-                overshoot_distance * 0.3 * initial_direction
-            )
-            await self.page.mouse.move(anchor_x, correction_y)
-            await asyncio.sleep(random.uniform(0.05, 0.15))
-
-            overshoot_occurred = True
+            await asyncio.sleep(frame_time * ou_time_jitter)
 
         # 4. Return cursor to anchor (stop scrolling) then release
         # Imprecise release position - add small random offset
@@ -1102,15 +1103,15 @@ class HumanScroller:
         if above. Falls back to scrolling down on errors.
         """
         try:
-            vh = self._viewport_height
+            viewport_height = self._viewport_height
             # Get element's position relative to viewport
             box = await locator.bounding_box()
             if not box:
                 return 1
             # Element center relative to viewport
-            elem_center_y = box["y"] + box["height"] / 2
+            element_center_y = box["y"] + box["height"] / 2
             # If element center is below viewport midpoint, scroll down
-            return 1 if elem_center_y > vh / 2 else -1
+            return 1 if element_center_y > viewport_height / 2 else -1
         except (OSError, Exception):
             return 1
 

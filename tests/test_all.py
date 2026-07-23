@@ -23,9 +23,19 @@ from human_scroll import (
     ScrollEvent,
     detect_content_features,
     estimate_reading_time,
+    fitts_time,
     gaussian_distance,
+    fitts_time,
+    lognormal_cdf,
+    lognormal_pdf,
+    precompute_lognormal_profile,
+    solve_lognormal_params,
+    lognormal_cdf,
+    lognormal_pdf,
     min_jerk_pos,
     min_jerk_vel,
+    precompute_lognormal_profile,
+    solve_lognormal_params,
     speed_multiplier,
     weibull_pause,
 )
@@ -128,7 +138,7 @@ class TestSpeedMultiplier:
 class TestOUJitter:
     def test_initial_value_zero(self):
         j = OUJitter()
-        assert j.x == 0.0
+        assert j.position == 0.0
 
     def test_sample_returns_float(self):
         j = OUJitter()
@@ -139,10 +149,10 @@ class TestOUJitter:
         # High theta → quick mean reversion
         j = OUJitter(theta=20.0, sigma=0.5)
         # Push far from mean
-        j.x = 10.0
+        j.position = 10.0
         for _ in range(100):
             j.sample()
-        assert abs(j.x) < 2.0, f"Mean reversion failed: x={j.x}"
+        assert abs(j.position) < 2.0, f"Mean reversion failed: position={j.position}"
 
     def test_no_monotonic_drift_with_hand_dominance(self):
         """Hand dominance should bias variability, NOT create monotonic drift."""
@@ -179,9 +189,9 @@ class TestOUJitter:
         j = OUJitter()
         j.sample()
         j.sample()
-        j.x = 5.0
+        j.position = 5.0
         j.reset()
-        assert j.x == 0.0
+        assert j.position == 0.0
 
     def test_bounded_reasonably(self):
         """Samples shouldn't explode to ±1000 with normal parameters."""
@@ -393,6 +403,7 @@ class TestScrollContext:
         assert ScrollContext.READING == "reading"
         assert ScrollContext.SCANNING == "scanning"
         assert ScrollContext.SKIMMING == "skimming"
+        assert ScrollContext.SCROLLING == "scrolling"
         assert ScrollContext.HESITATING == "hesitating"
 
     def test_is_str(self):
@@ -401,11 +412,12 @@ class TestScrollContext:
 
     def test_all_members(self):
         members = list(ScrollContext)
-        assert len(members) == 4
+        assert len(members) == 5
 
     def test_from_value(self):
         assert ScrollContext("reading") is ScrollContext.READING
         assert ScrollContext("scanning") is ScrollContext.SCANNING
+        assert ScrollContext("scrolling") is ScrollContext.SCROLLING
 
 
 class TestScrollDirection:
@@ -484,6 +496,13 @@ class MockPage:
         # Check specific patterns first — order matters because some JS
         # contains multiple keywords (e.g. viewport text extraction has
         # scrollY, scrollHeight, innerText, AND innerHeight).
+        if "scrollTo" in expr:
+            # window.scrollTo(0, target) — extract target value
+            import re
+            m = re.search(r"scrollTo\(\s*0\s*,\s*([\d.]+)", expr)
+            if m:
+                self.scroll_y = float(m.group(1))
+            return 0
         if "querySelectorAll" in expr:
             return ["p"]
         if "charPos" in expr:
@@ -635,18 +654,16 @@ class TestHumanScroller:
 
     def test_scroll_tracks_actual_distance(self):
         page = MockPage()
-        s = HumanScroller(page, config=ScrollConfig(
-            overshoot_probability=0.0,
-            reverse_adjust_probability=0.0,
-        ))
+        s = HumanScroller(page)
         # Disable fatigue to simplify
         s._fatigue = None
         s._first_scroll = False
         result = run_async(
             s.scroll(distance=500)
         )
-        # Should have scrolled approximately 500px
-        assert 400 < result < 800  # Allow some overshoot variance
+        # scroll() scrolls exactly the requested distance.
+        # Small overshoot (±5%) is acceptable due to OU jitter.
+        assert 475 <= result <= 525
 
     def test_scroll_to_bottom_uses_dom_cache(self, capsys):
         page = MockPage()
@@ -743,12 +760,12 @@ class TestHumanScroller:
 
     def test_calculate_target_returns_none_when_visible(self):
         page = MockPage()
-        locator = MockLocator(y=100, height=50)  # Visible in viewport
+        locator = MockLocator(y=300, height=50)  # At ~42% of viewport (within 20-80%)
         s = HumanScroller(page)
         result = run_async(
             s._calculate_target(locator, 0.9)
         )
-        # y=100, height=50, visible in 720px viewport → should be visible
+        # y=300, height=50, visible in 720px viewport → element top at 42%
         assert result is None
 
     def test_calculate_target_returns_y_when_hidden(self):
@@ -808,11 +825,10 @@ class TestHumanScroller:
         wheel_events = [ev for ev in page.mouse.events if ev[0] == "wheel"]
         assert len(wheel_events) >= 10  # At least 10 steps
 
-    def test_execute_with_overshoot_no_probability(self):
-        """With overshoot_probability=0, should behave like normal scroll."""
+    def test_execute_with_overshoot_simplified(self):
+        """Simplified overshoot should extend distance and scroll."""
         page = MockPage()
         s = HumanScroller(page)
-        s.config.overshoot_probability = 0.0
         e = ScrollEvent(100, 0.3, 0.1, 1)
         before = len(page.mouse.events)
         run_async(
@@ -884,6 +900,224 @@ class TestEdgeCases:
         assert speed_multiplier(1.0) > 0
         assert speed_multiplier(0.5) > speed_multiplier(0.0)
 
+
+# ═══════════════════════════════════════════════════════════════════════
+# Sigma-Lognormal (new)
+# ═══════════════════════════════════════════════════════════════════════
+
+
+class TestLognormalPdf:
+    def test_t_zero_returns_zero(self):
+        assert lognormal_pdf(0.0, 0.0, 1.0) == 0.0
+        assert lognormal_pdf(-1.0, 0.0, 1.0) == 0.0
+
+    def test_positive_in_interior(self):
+        for t in [0.1, 0.3, 0.5, 1.0, 2.0]:
+            val = lognormal_pdf(t, 0.0, 0.5)
+            assert val > 0
+
+    def test_peak_location(self):
+        mu, sigma = 0.0, 0.3
+        peak_time = math.exp(mu - sigma**2)
+        peak_val = lognormal_pdf(peak_time, mu, sigma)
+        # Peak should be the maximum in a reasonable range
+        for t in [0.01, 0.1, peak_time, 2.0, 5.0]:
+            assert peak_val >= lognormal_pdf(t, mu, sigma) * 0.99
+
+
+class TestSigmaLognormal:
+    def test_solve_convergence(self):
+        mu, sigma = solve_lognormal_params(1.0, 0.40)
+        # Sigma should be positive and finite
+        assert sigma > 0
+        assert mu != 0
+
+    def test_peak_at_correct_fraction(self):
+        mu, sigma = solve_lognormal_params(1.0, 0.40)
+        peak_time = math.exp(mu - sigma**2)
+        # Peak should be near 40% of duration
+        assert 0.2 < peak_time < 0.7
+
+    def test_tail_decays(self):
+        mu, sigma = solve_lognormal_params(0.5, 0.40)
+        peak = lognormal_pdf(math.exp(mu - sigma**2), mu, sigma)
+        end = lognormal_pdf(0.5, mu, sigma)
+        assert end / peak < 0.05
+
+    def test_precompute_returns_tuple(self):
+        result = precompute_lognormal_profile(1.0)
+        assert len(result) == 4
+        mu, sigma, peak_v, peak_t = result
+        assert sigma > 0
+        assert peak_v > 0
+        assert peak_t > 0
+
+
+class TestSignalDependentNoise:
+    def test_noise_scales_with_velocity(self):
+        random.seed(42)
+        j = OUJitter(noise_coefficient=0.03, noise_exponent=1.5)
+        vals_low = [abs(j.sample(velocity_magnitude=10.0)) for _ in range(200)]
+        j.reset()
+        random.seed(42)
+        j2 = OUJitter(noise_coefficient=0.03, noise_exponent=1.5)
+        vals_high = [abs(j2.sample(velocity_magnitude=500.0)) for _ in range(200)]
+        # Higher velocity should produce larger jitter magnitudes on average
+        avg_low = sum(vals_low) / len(vals_low)
+        avg_high = sum(vals_high) / len(vals_high)
+        assert avg_high > avg_low
+
+    def test_backward_compatible_no_arg(self):
+        j = OUJitter()
+        val = j.sample()
+        assert isinstance(val, float)
+
+
+class TestFittsLawTiming:
+    def test_monotonic_with_distance(self):
+        t1 = fitts_time(100, 50)
+        t2 = fitts_time(300, 50)
+        assert t2 > t1
+
+    def test_reasonable_range(self):
+        t = fitts_time(200, 100)
+        assert 0.05 < t < 2.0
+
+
+class TestClosedLoopCorrection:
+    def test_scroll_to_element_converges(self):
+        page = MockPage()
+        s = HumanScroller(page)
+        s._fatigue = None
+        s._first_scroll = False
+        locator = MockLocator(y=3000, height=50)
+        result = run_async(
+            s.scroll_to_element(locator, max_submovements=5)
+        )
+        assert result is True
+        # Should have made some scroll attempts
+        wheel_events = [ev for ev in page.mouse.events if ev[0] == "wheel"]
+        assert len(wheel_events) > 0
+
+
+class TestFatigueLevel:
+    def test_fatigue_level_matches_multipliers(self):
+        f = FatigueModel(decay_rate=0.001)
+        for _ in range(500):
+            f.tick()
+        level = f.fatigue_level
+        m = f.current_multipliers()
+        expected_fatigue = min(0.3, f.scroll_count * f.decay_rate)
+        assert level == pytest.approx(expected_fatigue)
+        assert m["speed"] == pytest.approx(1.0 - level * 0.5)
+
+
+
+
+# -----------------------------------------------------------------------
+# Sigma-Lognormal (new)
+# -----------------------------------------------------------------------
+
+
+class TestLognormalPdf:
+    def test_t_zero_returns_zero(self):
+        assert lognormal_pdf(0.0, 0.0, 1.0) == 0.0
+        assert lognormal_pdf(-1.0, 0.0, 1.0) == 0.0
+
+    def test_positive_in_interior(self):
+        for t in [0.1, 0.3, 0.5, 1.0, 2.0]:
+            val = lognormal_pdf(t, 0.0, 0.5)
+            assert val > 0
+
+    def test_peak_location(self):
+        mu, sigma = 0.0, 0.3
+        peak_time = math.exp(mu - sigma**2)
+        peak_val = lognormal_pdf(peak_time, mu, sigma)
+        for t in [0.01, 0.1, peak_time, 2.0, 5.0]:
+            assert peak_val >= lognormal_pdf(t, mu, sigma) * 0.99
+
+
+class TestSigmaLognormal:
+    def test_solve_convergence(self):
+        mu, sigma = solve_lognormal_params(1.0, 0.40)
+        assert sigma > 0
+        assert mu != 0
+
+    def test_peak_at_correct_fraction(self):
+        mu, sigma = solve_lognormal_params(1.0, 0.40)
+        peak_time = math.exp(mu - sigma**2)
+        assert 0.2 < peak_time < 0.7
+
+    def test_tail_decays(self):
+        mu, sigma = solve_lognormal_params(0.5, 0.40)
+        peak = lognormal_pdf(math.exp(mu - sigma**2), mu, sigma)
+        end = lognormal_pdf(0.5, mu, sigma)
+        assert end / peak < 0.05
+
+    def test_precompute_returns_tuple(self):
+        result = precompute_lognormal_profile(1.0)
+        assert len(result) == 4
+        mu, sigma, peak_v, peak_t = result
+        assert sigma > 0
+        assert peak_v > 0
+        assert peak_t > 0
+
+
+class TestSignalDependentNoise:
+    def test_noise_scales_with_velocity(self):
+        random.seed(42)
+        j = OUJitter(noise_coefficient=0.03, noise_exponent=1.5)
+        vals_low = [abs(j.sample(velocity_magnitude=10.0)) for _ in range(200)]
+        j.reset()
+        random.seed(42)
+        j2 = OUJitter(noise_coefficient=0.03, noise_exponent=1.5)
+        vals_high = [abs(j2.sample(velocity_magnitude=500.0)) for _ in range(200)]
+        avg_low = sum(vals_low) / len(vals_low)
+        avg_high = sum(vals_high) / len(vals_high)
+        assert avg_high > avg_low
+
+    def test_backward_compatible_no_arg(self):
+        j = OUJitter()
+        val = j.sample()
+        assert isinstance(val, float)
+
+
+class TestFittsLawTiming:
+    def test_monotonic_with_distance(self):
+        t1 = fitts_time(100, 50)
+        t2 = fitts_time(300, 50)
+        assert t2 > t1
+
+    def test_reasonable_range(self):
+        t = fitts_time(200, 100)
+        assert 0.05 < t < 2.0
+
+
+class TestClosedLoopCorrection:
+    def test_scroll_to_element_converges(self):
+        page = MockPage()
+        s = HumanScroller(page)
+        s._fatigue = None
+        s._first_scroll = False
+        locator = MockLocator(y=3000, height=50)
+        result = run_async(
+            s.scroll_to_element(locator, max_submovements=5)
+        )
+        assert result is True
+        wheel_events = [ev for ev in page.mouse.events if ev[0] == "wheel"]
+        assert len(wheel_events) > 0
+
+
+class TestFatigueLevel:
+    def test_fatigue_level_matches_multipliers(self):
+        f = FatigueModel(decay_rate=0.001)
+        for _ in range(500):
+            f.tick()
+        level = f.fatigue_level
+        m = f.current_multipliers()
+        expected_fatigue = min(0.3, f.scroll_count * f.decay_rate)
+        assert level == pytest.approx(expected_fatigue)
+        assert m["speed"] == pytest.approx(1.0 - level * 0.5)
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

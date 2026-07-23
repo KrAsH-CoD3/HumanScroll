@@ -64,14 +64,14 @@ def estimate_reading_time(
 
     # 3. Complexity adjustment
     #    Average word length > 8 chars indicates high complexity
-    avg_word_length = sum(len(w) for w in words) / len(words)
-    complexity_factor = max(1.0, avg_word_length / 5.2)
+    average_word_length = sum(len(word) for word in words) / len(words)
+    complexity_factor = max(1.0, average_word_length / 5.2)
 
     # Adjusted base time
-    base_time_sec = (len(words) / base_wpm) * 60 * complexity_factor
+    base_time_seconds = (len(words) / base_wpm) * 60 * complexity_factor
 
     # 4. Log-Normal variance
-    mu = math.log(base_time_sec if base_time_sec > 0 else 0.5)
+    mu = math.log(base_time_seconds if base_time_seconds > 0 else 0.5)
     reading_time = random.lognormvariate(mu, 0.4)
 
     return max(0.5, min(reading_time, 15.0))
