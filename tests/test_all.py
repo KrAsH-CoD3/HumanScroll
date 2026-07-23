@@ -133,7 +133,7 @@ class TestSpeedMultiplier:
 class TestOUJitter:
     def test_initial_value_zero(self):
         j = OUJitter()
-        assert j.x == 0.0
+        assert j.position == 0.0
 
     def test_sample_returns_float(self):
         j = OUJitter()
@@ -144,10 +144,10 @@ class TestOUJitter:
         # High theta ? quick mean reversion
         j = OUJitter(theta=20.0, sigma=0.5)
         # Push far from mean
-        j.x = 10.0
+        j.position = 10.0
         for _ in range(100):
             j.sample()
-        assert abs(j.x) < 2.0, f"Mean reversion failed: x={j.x}"
+        assert abs(j.position) < 2.0, f"Mean reversion failed: position={j.position}"
 
     def test_no_monotonic_drift_with_hand_dominance(self):
         """Hand dominance should bias variability, NOT create monotonic drift."""
@@ -184,9 +184,9 @@ class TestOUJitter:
         j = OUJitter()
         j.sample()
         j.sample()
-        j.x = 5.0
+        j.position = 5.0
         j.reset()
-        assert j.x == 0.0
+        assert j.position == 0.0
 
     def test_bounded_reasonably(self):
         """Samples shouldn't explode to ±1000 with normal parameters."""
@@ -398,6 +398,7 @@ class TestScrollContext:
         assert ScrollContext.READING == "reading"
         assert ScrollContext.SCANNING == "scanning"
         assert ScrollContext.SKIMMING == "skimming"
+        assert ScrollContext.SCROLLING == "scrolling"
         assert ScrollContext.HESITATING == "hesitating"
 
     def test_is_str(self):
@@ -406,11 +407,12 @@ class TestScrollContext:
 
     def test_all_members(self):
         members = list(ScrollContext)
-        assert len(members) == 4
+        assert len(members) == 5
 
     def test_from_value(self):
         assert ScrollContext("reading") is ScrollContext.READING
         assert ScrollContext("scanning") is ScrollContext.SCANNING
+        assert ScrollContext("scrolling") is ScrollContext.SCROLLING
 
 
 class TestScrollDirection:

@@ -20,7 +20,10 @@ class ScrollContext(StrEnum):
     """Quick scan — short fixations on headlines and key phrases (~700 wpm)."""
 
     SKIMMING = "skimming"
-    """Very fast skim — minimal pauses, mostly layout awareness (~1500 wpm)."""
+    """Fast scroll — no reading pauses, large chunks, minimal delays."""
+
+    SCROLLING = "scrolling"
+    """Pure scroll intent — no reading, no content analysis. Fast path to the bottom."""
 
     HESITATING = "hesitating"
     """Uncertain browsing — micro-movements, erratic short scrolls."""
@@ -60,8 +63,6 @@ class ScrollConfig:
     timing_jitter: float = 0.1
 
     # Humanization
-    overshoot_probability: float = 0.10
-    reverse_adjust_probability: float = 0.08
     micro_jitter_pixels: float = 2.0
     
     # Fatigue
@@ -74,6 +75,10 @@ class ScrollConfig:
     
     # Biometric Personalization
     hand_dominance: float = 0.2  # -1.0 (Left) to 1.0 (Right) bias scale
+
+    # Signal-dependent noise (spec section 10)
+    noise_coefficient: float = 0.03  # k in k*|v|^p
+    noise_exponent: float = 1.5      # p in [1.0, 2.0]
 
 
 @dataclass(frozen=True)
