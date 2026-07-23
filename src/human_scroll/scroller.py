@@ -105,10 +105,6 @@ class HumanScroller:
             self._viewport_height * 0.75,
         )
 
-        # Directional persistence: track recent scroll directions for
-        # human-like "runs" (humans don't alternate direction every event).
-        self._direction_history: list[int] = []
-
     # ── Internal helpers ────────────────────────────────────────────
 
     def _tick_fatigue(self) -> None:
@@ -121,27 +117,6 @@ class HumanScroller:
         if self._fatigue:
             return self._fatigue.current_multipliers()
         return {"speed": 1.0, "pause": 1.0, "variability": 1.0}
-
-    def _pick_direction(self, preferred: int = 1) -> int:
-        """Pick scroll direction with human-like persistence.
-
-        Real humans scroll in "runs" — they go down for a while,
-        occasionally backtrack, then continue. This method biases
-        toward continuing the same direction based on recent history.
-        """
-        self._direction_history.append(preferred)
-        # Keep a sliding window of the last 8 directions
-        if len(self._direction_history) > 8:
-            self._direction_history = self._direction_history[-8:]
-
-        # Count how many of the last 8 were the same as preferred
-        same_count = sum(1 for history_direction in self._direction_history[-8:] if history_direction == preferred)
-        # Persistence probability: more of the same → more likely to continue
-        persistence = 0.6 + 0.05 * same_count  # 0.60 – 1.00
-
-        if random.random() < persistence:
-            return preferred
-        return -preferred
 
     async def _nudge_cursor(self, dx: float, dy: float):
         """Nudges the actual cursor position for cross-modal drift (Section 11.4)"""
@@ -1033,25 +1008,6 @@ class HumanScroller:
         return len(await self.page.query_selector_all(selector))
 
     # ── Private helpers ──────────────────────────────────────────────
-
-    async def _direction_toward(self, locator: Locator) -> int:
-        """Use getBoundingClientRect to determine scroll direction.
-
-        Returns 1 (down) if element is below viewport center, -1 (up)
-        if above. Falls back to scrolling down on errors.
-        """
-        try:
-            viewport_height = self._viewport_height
-            # Get element's position relative to viewport
-            box = await locator.bounding_box()
-            if not box:
-                return 1
-            # Element center relative to viewport
-            element_center_y = box["y"] + box["height"] / 2
-            # If element center is below viewport midpoint, scroll down
-            return 1 if element_center_y > viewport_height / 2 else -1
-        except (OSError, Exception):
-            return 1
 
     def _circadian_multiplier(self) -> float:
         """Time-of-day speed multiplier using smooth cosine interpolation.

@@ -670,8 +670,9 @@ class TestHumanScroller:
         s = HumanScroller(page)
         s._fatigue = None
         s._first_scroll = False
+        s.config.frame_rate = 10  # Speed up frame loop for test
         run_async(
-            s.scroll_to_bottom()
+            s.scroll_to_bottom(context=ScrollContext.SCROLLING)
         )
         captured = capsys.readouterr()
         # No debug output
@@ -682,24 +683,6 @@ class TestHumanScroller:
         h1 = _content_hash("test content")
         h2 = _content_hash("test content")
         assert h1 == h2
-
-    def test_direction_persistence(self):
-        """_pick_direction should show persistence (same direction bias)."""
-        page = MockPage()
-        s = HumanScroller(page)
-        # Force all preferred directions to 1
-        random.seed(42)
-        results = [s._pick_direction(preferred=1) for _ in range(50)]
-        down_count = sum(1 for r in results if r == 1)
-        # With persistence, should be > 50% same direction
-        assert down_count > 25
-
-    def test_direction_history_bounded(self):
-        page = MockPage()
-        s = HumanScroller(page)
-        for _ in range(20):
-            s._pick_direction(preferred=1)
-        assert len(s._direction_history) <= 8
 
     def test_mouse_drag_scroll_no_debug_output(self, capsys):
         page = MockPage()
