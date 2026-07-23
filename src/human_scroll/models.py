@@ -25,9 +25,6 @@ class ScrollContext(StrEnum):
     SCROLLING = "scrolling"
     """Pure scroll intent — no reading, no content analysis. Fast path to the bottom."""
 
-    HESITATING = "hesitating"
-    """Uncertain browsing — micro-movements, erratic short scrolls."""
-
 
 class ScrollDirection(StrEnum):
     """Scroll direction for trackpad and mouse simulations."""

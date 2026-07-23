@@ -209,7 +209,7 @@ class HumanScroller:
         speed *= (0.7 + 0.3 * engagement)
 
         # Only scale distance when not overridden (caller handles distance)
-        # Distance is INVERSE to engagement: SCROLLING gets largest, HESITATING smallest
+        # Distance is INVERSE to engagement: SCROLLING gets largest, SKIMMING smallest
         if override_distance is None:
             distance *= (1.5 - engagement)
         duration = distance / speed
@@ -236,7 +236,6 @@ class HumanScroller:
             ScrollContext.SCANNING: 0.4,
             ScrollContext.SKIMMING: 0.1,
             ScrollContext.SCROLLING: 0.0,
-            ScrollContext.HESITATING: 1.3,
         }.get(context, 1.0)
 
     # ── Smooth scroll execution ────────────────────────────────────

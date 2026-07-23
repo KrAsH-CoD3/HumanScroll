@@ -404,7 +404,6 @@ class TestScrollContext:
         assert ScrollContext.SCANNING == "scanning"
         assert ScrollContext.SKIMMING == "skimming"
         assert ScrollContext.SCROLLING == "scrolling"
-        assert ScrollContext.HESITATING == "hesitating"
 
     def test_is_str(self):
         assert isinstance(ScrollContext.READING, str)
@@ -412,7 +411,7 @@ class TestScrollContext:
 
     def test_all_members(self):
         members = list(ScrollContext)
-        assert len(members) == 5
+        assert len(members) == 4
 
     def test_from_value(self):
         assert ScrollContext("reading") is ScrollContext.READING
@@ -665,12 +664,15 @@ class TestHumanScroller:
         # Small overshoot (±5%) is acceptable due to OU jitter.
         assert 475 <= result <= 525
 
-    def test_scroll_to_bottom_uses_dom_cache(self, capsys):
+    def test_scroll_to_bottom_uses_dom_cache(self, capsys, monkeypatch):
+        # Mock asyncio.sleep so frame loop runs instantly
+        async def _noop_sleep(_):
+            pass
+        monkeypatch.setattr(asyncio, "sleep", _noop_sleep)
         page = MockPage()
         s = HumanScroller(page)
         s._fatigue = None
         s._first_scroll = False
-        s.config.frame_rate = 10  # Speed up frame loop for test
         run_async(
             s.scroll_to_bottom(context=ScrollContext.SCROLLING)
         )
