@@ -21,6 +21,11 @@ class FatigueModel:
         self.decay_rate = decay_rate
         self._last_tick: float = time.perf_counter()
 
+    @property
+    def fatigue_level(self) -> float:
+        """Current fatigue level (0.0 = fresh, 0.3 = max fatigue)."""
+        return min(0.3, self.scroll_count * self.decay_rate)
+
     def tick(self) -> None:
         """Call once per scroll event to advance fatigue state.
 
@@ -45,7 +50,7 @@ class FatigueModel:
 
         Does NOT advance the fatigue state — call tick() separately.
         """
-        fatigue = min(0.3, self.scroll_count * self.decay_rate)
+        fatigue = self.fatigue_level
         return {
             "speed": 1.0 - fatigue * 0.5,
             "pause": 1.0 + fatigue * 0.8,

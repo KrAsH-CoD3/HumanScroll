@@ -6,3 +6,6 @@ imgs
 .env
 .gitnexus/
 .claude/
+AGENTS.md
+CLAUDE.md
+human_mouse_movement_spec/
