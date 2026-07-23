@@ -7,7 +7,7 @@ and humanization: overshoot, micro-backtrack, fatigue, circadian, reading time.
 Usage:
     scroller = HumanScroller(page)
     await scroller.scroll(distance=1000)
-    await scroller.scroll_to(page.locator("h2:text('Conclusion')"))
+    await scroller.scroll_to_element(page.locator("h2:text('Conclusion')"))
     await scroller.scroll_until_end()
 """
 
@@ -266,7 +266,7 @@ class HumanScroller:
 
     # ── Smooth scroll execution ────────────────────────────────────
 
-    async def execute_smooth_scroll(self, event: ScrollEvent) -> float:
+    async def _execute_movement(self, event: ScrollEvent) -> float:
         """60Hz execution with sigma-lognormal velocity + signal-dependent OU jitter.
 
         The sigma-lognormal profile is front-loaded (peak at ~35-45% of duration),
@@ -345,25 +345,6 @@ class HumanScroller:
 
         return actual_scrolled
 
-    # ── Overshoot & correction ────────────────────────────────────
-
-    async def _execute_with_overshoot(self, event: ScrollEvent) -> float:
-        """10% chance of overshooting — extend distance, let lognormal settle.
-
-        Returns actual total distance scrolled (signed).
-        """
-        if random.random() > 0.10:
-            return await self.execute_smooth_scroll(event)
-
-        # Overshoot: extend distance 5-15%, let natural deceleration handle it
-        overshoot = ScrollEvent(
-            distance=event.distance * random.uniform(1.05, 1.15),
-            duration=event.duration,
-            pause=event.pause,
-            direction=event.direction,
-        )
-        return await self.execute_smooth_scroll(overshoot)
-
     # ── Public scroll methods ────────────────────────────────────────
 
     async def scroll(self, distance: float = 1000, context: ScrollContext | None = None) -> float:
@@ -384,7 +365,7 @@ class HumanScroller:
             remaining = distance - scrolled
 
             # Close enough — remaining is below the minimum reliable scroll
-            # distance.  execute_smooth_scroll uses a frame-based loop whose
+            # distance.  _execute_movement uses a frame-based loop whose
             # timing granularity (asyncio.sleep) dominates very short
             # durations; clamping to a tiny distance produces 0 actual scroll
             # and creates an infinite loop.  Use a direct scrollTo for the
@@ -419,7 +400,7 @@ class HumanScroller:
                     direction=event.direction,
                 )
 
-            actual = await self.execute_smooth_scroll(event)
+            actual = await self._execute_movement(event)
             scrolled += actual
             self._scroll_count += 1
 
@@ -474,53 +455,10 @@ class HumanScroller:
                 chunk_size * scroll_direction, scroll_duration,
                 self.config.pause_scale, scroll_direction
             )
-            await self.execute_smooth_scroll(scroll_event)
+            await self._execute_movement(scroll_event)
             await asyncio.sleep(random.weibullvariate(0.6, 1.8))
 
         return True
-
-    async def scroll_to(self, locator: Locator, max_attempts: int = 50) -> bool:
-        """Scroll until a locator is positioned at 20-80% of viewport (direction-aware).
-
-        Uses adaptive chunk sizes: large when far, small for precision.
-        """
-        last_y = None
-        stuck_count = 0
-
-        for attempt in range(max_attempts):
-            # Check if already positioned at 20-80% of viewport
-            target = await self._calculate_target(locator, 0.9)
-            if target is None:
-                return True
-
-            current_y = await self.page.evaluate("window.scrollY")
-
-            # Stuck detection
-            if last_y is not None and abs(current_y - last_y) < 1:
-                stuck_count += 1
-                if stuck_count >= 3:
-                    return False
-            else:
-                stuck_count = 0
-            last_y = current_y
-
-            # Adaptive chunk: large early, small for precision
-            if attempt < max_attempts * 0.8:
-                chunk_multiplier = random.uniform(1.5, 2.5)
-            else:
-                chunk_multiplier = random.uniform(0.5, 1.0)
-
-            direction = await self._direction_toward(locator)
-            self._tick_fatigue()
-            event = self.generate_event(
-                direction=direction,
-                context=ScrollContext.SCANNING,
-                override_distance=self.config.distance_mean * chunk_multiplier,
-            )
-            await self.execute_smooth_scroll(event)
-            await asyncio.sleep(random.uniform(0.08, 0.15))
-
-        return False
 
     async def scroll_to_bottom(self, context: ScrollContext | None = None) -> None:
         """Scroll to the bottom of the page.
@@ -613,7 +551,7 @@ class HumanScroller:
                 context=context,
             )
 
-            await self.execute_smooth_scroll(event)
+            await self._execute_movement(event)
             iter_count += 1
 
     async def _scroll_to_bottom_fast(self) -> None:
@@ -650,7 +588,7 @@ class HumanScroller:
                 direction=1,
                 speed_factor=1.3,  # Slightly faster than normal
             )
-            await self.execute_smooth_scroll(event)
+            await self._execute_movement(event)
 
             # Short inter-chunk pause (just motor prep, no reading)
             await asyncio.sleep(random.uniform(0.08, 0.20))
@@ -684,7 +622,7 @@ class HumanScroller:
                 event = self.generate_event(
                     override_distance=300, context=ScrollContext.SCANNING
                 )
-                actual = await self.execute_smooth_scroll(event)
+                actual = await self._execute_movement(event)
                 total_scrolled += abs(actual)
                 scroll_count += 1
 
@@ -1090,7 +1028,7 @@ class HumanScroller:
                 pause=event.pause,
                 direction=-1,
             )
-            await self.execute_smooth_scroll(event)
+            await self._execute_movement(event)
             await asyncio.sleep(0.3)
         return len(await self.page.query_selector_all(selector))
 

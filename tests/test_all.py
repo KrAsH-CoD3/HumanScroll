@@ -629,12 +629,12 @@ class TestHumanScroller:
         short_pauses = sum(1 for p in pauses if p < 0.5)
         assert short_pauses > 100  # At least ~20% should be short
 
-    def test_execute_smooth_scroll_returns_actual(self):
+    def test__execute_movement_returns_actual(self):
         page = MockPage()
         s = HumanScroller(page)
         e = ScrollEvent(100, 0.3, 0.1, 1)
         actual = run_async(
-            s.execute_smooth_scroll(e)
+            s._execute_movement(e)
         )
         assert isinstance(actual, float)
         assert len(page.mouse.events) > 0
@@ -642,12 +642,12 @@ class TestHumanScroller:
         wheel_events = [ev for ev in page.mouse.events if ev[0] == "wheel"]
         assert len(wheel_events) > 5
 
-    def test_execute_smooth_scroll_no_debug_output(self, capsys):
+    def test__execute_movement_no_debug_output(self, capsys):
         page = MockPage()
         s = HumanScroller(page)
         e = ScrollEvent(50, 0.2, 0.1, 1)
         run_async(
-            s.execute_smooth_scroll(e)
+            s._execute_movement(e)
         )
         captured = capsys.readouterr()
         assert "[drag_scroll]" not in captured.out
@@ -815,27 +815,16 @@ class TestHumanScroller:
         )
         assert result >= 5
 
-    def test_execute_smooth_scroll_makes_wheel_calls(self):
+    def test__execute_movement_makes_wheel_calls(self):
         page = MockPage()
         s = HumanScroller(page)
         e = ScrollEvent(200, 0.5, 0.1, 1)
         run_async(
-            s.execute_smooth_scroll(e)
+            s._execute_movement(e)
         )
         wheel_events = [ev for ev in page.mouse.events if ev[0] == "wheel"]
         assert len(wheel_events) >= 10  # At least 10 steps
 
-    def test_execute_with_overshoot_simplified(self):
-        """Simplified overshoot should extend distance and scroll."""
-        page = MockPage()
-        s = HumanScroller(page)
-        e = ScrollEvent(100, 0.3, 0.1, 1)
-        before = len(page.mouse.events)
-        run_async(
-            s._execute_with_overshoot(e)
-        )
-        after = len(page.mouse.events)
-        assert after > before
 
     def test_no_bare_except_in_codebase(self):
         """Ensure no bare 'except:' clauses remain."""
