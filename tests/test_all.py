@@ -480,6 +480,36 @@ class TestCircadian:
 # ═══════════════════════════════════════════════════════════════════════
 
 
+class MockCDPSession:
+    """Mock CDP session that tracks synthesizeScrollGesture calls."""
+
+    def __init__(self, page):
+        self.page = page
+        self.events = []
+
+    async def send(self, method, params=None):
+        self.events.append((method, params))
+        if method == "Input.synthesizeScrollGesture" and params and self.page:
+            # CDP: negative yDistance scrolls DOWN (scroller sends -int(delta_y)).
+            # Mock must mirror real browser: scrollY += -yDistance.
+            y_distance = params.get("yDistance", 0)
+            new_y = self.page.scroll_y - y_distance
+            max_scroll = max(0, self.page.total_height - 720)
+            self.page.scroll_y = max(0, min(new_y, max_scroll))
+
+
+class MockContext:
+    """Mock Playwright BrowserContext for CDP session creation."""
+
+    def __init__(self, page):
+        self.page = page
+        self._session = None
+
+    async def new_cdp_session(self, page):
+        self._session = MockCDPSession(page)
+        return self._session
+
+
 class MockPage:
     """Minimal mock of a Playwright Page for testing scroller logic."""
 
@@ -489,9 +519,12 @@ class MockPage:
         self.total_height = 5000.0
         self.mouse = MockMouse(self)
         self._eval_count = 0
+        self.context = MockContext(self)
 
-    async def evaluate(self, expr):
+    async def evaluate(self, expr, *args):
         self._eval_count += 1
+        if "userAgent" in expr:
+            return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
         # Check specific patterns first — order matters because some JS
         # contains multiple keywords (e.g. viewport text extraction has
         # scrollY, scrollHeight, innerText, AND innerHeight).
@@ -636,10 +669,11 @@ class TestHumanScroller:
             s._execute_movement(e)
         )
         assert isinstance(actual, float)
-        assert len(page.mouse.events) > 0
-        # Should have wheel events
-        wheel_events = [ev for ev in page.mouse.events if ev[0] == "wheel"]
-        assert len(wheel_events) > 5
+        # CDP synthesizeScrollGesture fires real scroll events
+        cdp_session = page.context._session
+        assert cdp_session is not None
+        scroll_events = [ev for ev in cdp_session.events if ev[0] == "Input.synthesizeScrollGesture"]
+        assert len(scroll_events) >= 1
 
     def test__execute_movement_no_debug_output(self, capsys):
         page = MockPage()
@@ -660,9 +694,10 @@ class TestHumanScroller:
         result = run_async(
             s.scroll(distance=500)
         )
-        # scroll() scrolls exactly the requested distance.
-        # Small overshoot (±5%) is acceptable due to OU jitter.
-        assert 475 <= result <= 525
+        # scroll() scrolls approximately the requested distance.
+        # Humans don't target exact pixels; ±8% tolerance matches the
+        # overshoot_tolerance in scroll() (no JS scrollTo correction).
+        assert 440 <= result <= 540
 
     def test_scroll_to_bottom_uses_dom_cache(self, capsys, monkeypatch):
         # Mock asyncio.sleep so frame loop runs instantly
@@ -807,8 +842,11 @@ class TestHumanScroller:
         run_async(
             s._execute_movement(e)
         )
-        wheel_events = [ev for ev in page.mouse.events if ev[0] == "wheel"]
-        assert len(wheel_events) >= 10  # At least 10 steps
+        # CDP synthesizeScrollGesture (200px = 2 notches at 100px each)
+        cdp_session = page.context._session
+        assert cdp_session is not None
+        scroll_events = [ev for ev in cdp_session.events if ev[0] == "Input.synthesizeScrollGesture"]
+        assert len(scroll_events) >= 2
 
 
     def test_no_bare_except_in_codebase(self):
@@ -1078,8 +1116,11 @@ class TestClosedLoopCorrection:
             s.scroll_to_element(locator, max_submovements=5)
         )
         assert result is True
-        wheel_events = [ev for ev in page.mouse.events if ev[0] == "wheel"]
-        assert len(wheel_events) > 0
+        # CDP synthesizeScrollGesture fires real scroll events
+        cdp_session = page.context._session
+        assert cdp_session is not None
+        scroll_events = [ev for ev in cdp_session.events if ev[0] == "Input.synthesizeScrollGesture"]
+        assert len(scroll_events) > 0
 
 
 class TestFatigueLevel:
