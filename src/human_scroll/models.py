@@ -77,6 +77,15 @@ class ScrollConfig:
     noise_coefficient: float = 0.03  # k in k*|v|^p
     noise_exponent: float = 1.5      # p in [1.0, 2.0]
 
+    # Overshoot / reverse adjustment
+    overshoot_probability: float = 0.1       # Probability of overshoot after reaching target
+    reverse_adjust_probability: float = 0.1   # Probability of reverse adjustment after reaching target
+
+    # Lapse channel: extended pauses (10-60s) mid-scroll to simulate attention lapses
+    lapse_probability: float = 0.005          # ~0.5% chance per scroll event
+    lapse_min_ms: int = 10000                # 10 seconds minimum
+    lapse_max_ms: int = 60000                # 60 seconds maximum
+
 
 @dataclass(frozen=True)
 class ScrollEvent:
