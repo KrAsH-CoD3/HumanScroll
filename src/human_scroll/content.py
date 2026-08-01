@@ -35,12 +35,13 @@ def _content_hash(text: str) -> str:
 
 
 def estimate_reading_time(
-    text_content: str, viewport_height: float = 0
+    text_content: str, viewport_height: float = 0, wpm: float = 238
 ) -> float:
     """Estimate reading time from content complexity.
 
     Uses Log-Normal distribution (μ=log(base_time), σ=0.4) for high
-    human-likeness. Average human reading speed is ~238 wpm.
+    human-likeness. Default human reading speed is ~238 wpm, but should
+    be sampled per-persona (~N(220, 40), clamped to [175, 320]).
 
     When viewport_height > 0, we estimate how many words are visible
     on screen and only count those — humans don't read text that's
@@ -59,8 +60,8 @@ def estimate_reading_time(
         visible_words = max(visible_words, 10)  # at least a few words
         words = words[:visible_words]
 
-    # 2. Base time from word count (238 wpm)
-    base_wpm = 238
+    # 2. Base time from word count (persona wpm, default 238)
+    base_wpm = wpm
 
     # 3. Complexity adjustment
     #    Average word length > 8 chars indicates high complexity
