@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StealthCursor Test Page</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #1e1e2e 0%, #16213e 100%);
+            color: #e4e4e7;
+            min-height: 100vh;
+            padding: 2rem;
+            line-height: 1.6;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        h1 {
+            color: #60a5fa;
+            margin-bottom: 2rem;
+            text-align: center;
+            font-size: 2.5rem;
+            text-shadow: 0 2px 10px rgba(96, 165, 250, 0.3);
+        }
+
+        .section {
+            background: rgba(30, 30, 46, 0.6);
+            border: 1px solid rgba(96, 165, 250, 0.2);
+            border-radius: 12px;
+            padding: 2rem;
+            margin-bottom: 2rem;
+            backdrop-filter: blur(10px);
+        }
+
+        .section h2 {
+            color: #a78bfa;
+            margin-bottom: 1rem;
+            font-size: 1.5rem;
+        }
+
+        .button-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 1rem;
+            margin-top: 1rem;
+        }
+
+        button {
+            background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+            color: white;
+            border: none;
+            padding: 1rem 2rem;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 1rem;
+            font-weight: 500;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+            position: relative;
+            /* ==================== FROM HERE ==================== */
+            /* For visual padding indicator */
+            overflow: hidden;
+            /* Ensure indicator stays inside */
+        }
+
+        /* Visual Center Crosshair (Dashed) */
+        button::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background:
+                /* Vertical Dashed Line */
+                repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.6) 0, rgba(255, 255, 255, 0.6) 4px, transparent 4px, transparent 8px) center / 1px 100% no-repeat,
+                /* Horizontal Dashed Line */
+                repeating-linear-gradient(to right, rgba(255, 255, 255, 0.6) 0, rgba(255, 255, 255, 0.6) 4px, transparent 4px, transparent 8px) center / 100% 1px no-repeat;
+            pointer-events: none;
+            z-index: 1;
+        }
+
+        /* Visual 10% padding indicator */
+        button::after {
+            content: '';
+            position: absolute;
+            top: 10%;
+            left: 10%;
+            width: 80%;
+            height: 80%;
+            border: 1px dashed rgba(255, 255, 255, 0.5);
+            border-radius: 4px;
+            pointer-events: none;
+        }
+
+        /* ==================== TO HERE ==================== */
+
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 12px rgba(59, 130, 246, 0.4);
+        }
+
+        button:active {
+            transform: translateY(0);
+        }
+
+        button.secondary {
+            background: linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%);
+        }
+
+        button.danger {
+            background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+        }
+
+        button.success {
+            background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+        }
+
+        .link-list {
+            list-style: none;
+            margin-top: 1rem;
+        }
+
+        .link-list li {
+            margin-bottom: 0.75rem;
+        }
+
+        .link-list a {
+            color: #60a5fa;
+            text-decoration: none;
+            font-size: 1.1rem;
+            transition: color 0.3s ease;
+            display: inline-block;
+        }
+
+        .link-list a:hover {
+            color: #93c5fd;
+            text-decoration: underline;
+        }
+
+        .input-group {
+            margin-top: 1rem;
+        }
+
+        .input-group label {
+            display: block;
+            margin-bottom: 0.5rem;
+            color: #a1a1aa;
+        }
+
+        input[type="text"],
+        input[type="email"],
+        textarea {
+            width: 100%;
+            padding: 0.75rem;
+            background: rgba(39, 39, 42, 0.8);
+            border: 1px solid rgba(96, 165, 250, 0.3);
+            border-radius: 6px;
+            color: #e4e4e7;
+            font-size: 1rem;
+            transition: border-color 0.3s ease;
+        }
+
+        input[type="text"]:focus,
+        input[type="email"]:focus,
+        textarea:focus {
+            outline: none;
+            border-color: #60a5fa;
+            box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.1);
+        }
+
+        textarea {
+            min-height: 300px;
+            resize: vertical;
+            font-family: inherit;
+        }
+
+        .drag-container {
+            display: flex;
+            gap: 1rem;
+            margin-top: 1rem;
+        }
+
+        .draggable {
+            width: 120px;
+            height: 120px;
+            background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-weight: bold;
+            cursor: grab;
+            user-select: none;
+            transition: transform 0.2s ease;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+        }
+
+        .draggable:active {
+            cursor: grabbing;
+            transform: scale(1.05);
+        }
+
+        .drop-zone {
+            flex: 1;
+            min-height: 120px;
+            background: rgba(39, 39, 42, 0.6);
+            border: 2px dashed rgba(96, 165, 250, 0.4);
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #71717a;
+            font-size: 1.1rem;
+        }
+
+        .drop-zone.drag-over {
+            background: rgba(96, 165, 250, 0.1);
+            border-color: #60a5fa;
+            color: #60a5fa;
+        }
+
+        .card {
+            background: rgba(39, 39, 42, 0.6);
+            border: 1px solid rgba(96, 165, 250, 0.2);
+            border-radius: 8px;
+            padding: 1.5rem;
+            margin-top: 1rem;
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+        }
+
+        .card:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 8px 16px rgba(0, 0, 0, 0.4);
+            border-color: rgba(96, 165, 250, 0.4);
+        }
+
+        .badge {
+            display: inline-block;
+            background: rgba(96, 165, 250, 0.2);
+            color: #60a5fa;
+            padding: 0.25rem 0.75rem;
+            border-radius: 12px;
+            font-size: 0.875rem;
+            margin: 0.25rem;
+        }
+
+        .status-indicator {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #10b981;
+            margin-right: 0.5rem;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.5;
+            }
+        }
+
+        .coordinates-display {
+            position: fixed;
+            top: 2rem;
+            left: 2rem;
+            background: rgba(30, 30, 46, 0.95);
+            border: 1px solid rgba(96, 165, 250, 0.4);
+            border-radius: 16px;
+            padding: 1.25rem 1.75rem;
+            backdrop-filter: blur(20px);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+            z-index: 1000;
+            min-width: 180px;
+            text-align: center;
+        }
+
+        .coord-label {
+            color: #a78bfa;
+            font-size: 0.7rem;
+            font-weight: 600;
+            letter-spacing: 1px;
+            margin-bottom: 0.4rem;
+            text-transform: uppercase;
+        }
+
+        .coord-value {
+            color: #60a5fa;
+            font-size: 1.35rem;
+            font-weight: 700;
+            font-family: 'Courier New', monospace;
+            text-shadow: 0 2px 10px rgba(96, 165, 250, 0.3);
+        }
+
+        .toggle-btn {
+            background: rgba(96, 165, 250, 0.2);
+            color: #60a5fa;
+            border: 1px solid rgba(96, 165, 250, 0.3);
+            border-radius: 8px;
+            padding: 0.5rem;
+            cursor: pointer;
+            width: 100%;
+            text-align: center;
+            font-weight: bold;
+            transition: all 0.3s ease;
+        }
+
+        .toggle-btn:hover {
+            background: rgba(96, 165, 250, 0.3);
+        }
+
+        .coords-panel {
+            display: block;
+            padding-top: 0.75rem;
+            text-align: left;
+        }
+
+        .coords-panel p {
+            margin: 0.5rem 0;
+            font-size: 0.9rem;
+        }
+
+        .coords-panel .coord-value {
+            font-size: 1rem;
+            float: right;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <h1>🧪 StealthCursor Test Page</h1>
+
+        <div class="section">
+            <h2>Interactive Buttons</h2>
+            <div class="button-grid">
+                <button onclick="alert('Primary button clicked!')">Primary</button>
+                <button class="secondary" onclick="alert('Secondary button clicked!')">Secondary</button>
+                <button class="danger" onclick="alert('Danger button clicked!')">Danger</button>
+                <button class="success" onclick="alert('Success button clicked!')">Success</button>
+            </div>
+        </div>
+
+        <div class="section">
+            <h2>Navigation Links</h2>
+            <ul class="link-list">
+                <li><a href="#home">Home</a></li>
+                <li><a href="#about">About</a></li>
+                <li><a href="#services">Services</a></li>
+                <li><a href="#contact">Contact</a></li>
+                <li><a href="#test">Test Link</a></li>
+            </ul>
+        </div>
+
+        <div class="section">
+            <h2>Form Elements</h2>
+            <div class="input-group">
+                <label for="name">Name:</label>
+                <input type="text" id="name" name="name" placeholder="Enter your name">
+            </div>
+            <div class="input-group">
+                <label for="email">Email:</label>
+                <input type="email" id="email" name="email" placeholder="Enter your email">
+            </div>
+            <div class="input-group">
+                <label for="message">Message:</label>
+                <textarea id="message" name="message" placeholder="Enter your message"></textarea>
+            </div>
+        </div>
+
+        <div class="section">
+            <h2>Drag and Drop Test</h2>
+            <div class="drag-container">
+                <div class="draggable" draggable="true" id="drag1">Drag Me 1</div>
+                <div class="draggable" draggable="true" id="drag2">Drag Me 2</div>
+                <div class="draggable" draggable="true" id="drag3">Drag Me 3</div>
+                <div class="drop-zone" id="drop-zone">Drop Zone</div>
+            </div>
+        </div>
+
+        <div class="section">
+            <h2>Hover Cards</h2>
+            <div class="card">
+                <h3>Card 1 <span class="status-indicator"></span>Active</h3>
+                <p>Hover over this card to see the effect. This is useful for testing cursor interactions.</p>
+                <div>
+                    <span class="badge">Test</span>
+                    <span class="badge">Cursor</span>
+                    <span class="badge">Hover</span>
+                </div>
+            </div>
+            <div class="card">
+                <h3>Card 2</h3>
+                <p>Another card for testing different hover states and interactions.</p>
+                <div>
+                    <span class="badge">Dark</span>
+                    <span class="badge">Theme</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="coordinates-display">
+            <button id="toggle-coords" class="toggle-btn">▲ Coordinates</button>
+            <div id="coords-panel" class="coords-panel">
+                <div class="coord-label">MOUSE COORDINATES</div>
+                <p>Screen X: <span id="sx" class="coord-value">0</span></p>
+                <p>Screen Y: <span id="sy" class="coord-value">0</span></p>
+                <p>Client X: <span id="cx" class="coord-value">0</span></p>
+                <p>Client Y: <span id="cy" class="coord-value">0</span></p>
+                <p>Page X: <span id="px" class="coord-value">0</span></p>
+                <p>Page Y: <span id="py" class="coord-value">0</span></p>
+                <p>Movement X: <span id="mx" class="coord-value">0</span></p>
+                <p>Movement Y: <span id="my" class="coord-value">0</span></p>
+            </div>
+        </div>
+
+        <!-- ====== EXTENDED SCROLLABLE CONTENT ====== -->
+
+        <div class="section">
+            <h2>Table of Contents</h2>
+            <nav class="link-list">
+                <li><a href="#lorem-section">Lorem Ipsum</a></li>
+                <li><a href="#cards-grid">Cards Grid</a></li>
+                <li><a href="#code-blocks">Code Blocks</a></li>
+                <li><a href="#data-table">Data Table</a></li>
+                <li><a href="#accordion">Accordion</a></li>
+                <li><a href="#timeline">Timeline</a></li>
+                <li><a href="#pricing">Pricing Cards</a></li>
+                <li><a href="#faq">FAQ</a></li>
+                <li><a href="#newsletter">Newsletter</a></li>
+                <li><a href="#footer">Footer</a></li>
+            </nav>
+        </div>
+
+        <div class="section" id="lorem-section">
+            <h2>Lorem Ipsum</h2>
+            <p>Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.</p>
+            <br>
+            <p>Sed ut perspiciatis unde omnis iste natus error sit voluptatem accusantium doloremque laudantium, totam rem aperiam, eaque ipsa quae ab illo inventore veritatis et quasi architecto beatae vitae dicta sunt explicabo. Nemo enim ipsam voluptatem quia voluptas sit aspernatur aut odit aut fugit, sed quia consequuntur magni dolores eos qui ratione voluptatem sequi nesciunt.</p>
+            <br>
+            <p>Neque porro quisquam est, qui dolorem ipsum quia dolor sit amet, consectetur, adipisci velit, sed quia non numquam eius modi tempora incidunt ut labore et dolore magnam aliquam quaerat voluptatem. Ut enim ad minima veniam, quis nostrum exercitationem ullam corporis suscipit laboriosam, nisi ut aliquid ex ea commodi consequatur?</p>
+            <br>
+            <p>At vero eos et accusamus et iusto odio dignissimos ducimus qui blanditiis praesentium voluptatum deleniti atque corrupti quos dolores et quas molestias excepturi sint occaecati cupiditate non provident, similique sunt in culpa qui officia deserunt mollitia animi, id est laborum et dolorum fuga. Et harum quidem rerum facilis est et expedita distinctio.</p>
+            <br>
+            <p>Nam libero tempore, cum soluta nobis est eligendi optio cumque nihil impedit quo minus id quod maxime placeat facere possimus, omnis voluptas assumenda est, omnis dolor repellendus. Temporibus autem quibusdam et aut officiis debitis aut rerum necessitatibus saepe eveniet ut et voluptates repudiandae sint et molestiae non recusandae.</p>
+            <br>
+            <p>Itaque earum rerum hic tenetur a sapiente delectus, ut aut reiciendis voluptatibus maiores alias consequatur aut perferendis doloribus asperiores repellat. Ut enim ad minima veniam, quis nostrum exercitationem ullam corporis suscipit laboriosam, nisi ut aliquid ex ea commodi consequatur?</p>
+        </div>
+
+        <div class="section" id="cards-grid">
+            <h2>Cards Grid</h2>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 1rem; margin-top: 1rem;">
+                <div class="card">
+                    <h3>Analytics Dashboard</h3>
+                    <p>Real-time metrics and KPIs for your business. Track user engagement, conversion rates, and revenue growth.</p>
+                    <div><span class="badge">Dashboard</span><span class="badge">Metrics</span></div>
+                </div>
+                <div class="card">
+                    <h3>User Management</h3>
+                    <p>Manage user accounts, roles, and permissions. Support for SSO, 2FA, and audit logging.</p>
+                    <div><span class="badge">Admin</span><span class="badge">Security</span></div>
+                </div>
+                <div class="card">
+                    <h3>API Integration</h3>
+                    <p>RESTful API with comprehensive documentation. Webhooks, rate limiting, and OAuth 2.0 support.</p>
+                    <div><span class="badge">API</span><span class="badge">REST</span></div>
+                </div>
+                <div class="card">
+                    <h3>Data Export</h3>
+                    <p>Export your data in multiple formats: CSV, JSON, PDF, and Excel. Scheduled exports available.</p>
+                    <div><span class="badge">Export</span><span class="badge">Reports</span></div>
+                </div>
+                <div class="card">
+                    <h3>Team Collaboration</h3>
+                    <p>Real-time collaboration with comments, mentions, and shared workspaces.</p>
+                    <div><span class="badge">Team</span><span class="badge">Real-time</span></div>
+                </div>
+                <div class="card">
+                    <h3>Automation Rules</h3>
+                    <p>Create custom workflows and automations. Trigger actions based on events and conditions.</p>
+                    <div><span class="badge">Workflow</span><span class="badge">Automation</span></div>
+                </div>
+                <div class="card">
+                    <h3>Custom Themes</h3>
+                    <p>Personalize your experience with custom themes, fonts, and color schemes.</p>
+                    <div><span class="badge">UI</span><span class="badge">Customize</span></div>
+                </div>
+                <div class="card">
+                    <h3>Mobile App</h3>
+                    <p>Native iOS and Android apps with offline support and push notifications.</p>
+                    <div><span class="badge">Mobile</span><span class="badge">iOS</span><span class="badge">Android</span></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="section" id="code-blocks">
+            <h2>Code Examples</h2>
+            <pre style="background: #0d1117; color: #c9d1d9; padding: 1.5rem; border-radius: 8px; overflow-x: auto; margin-top: 1rem;"><code>// Initialize the StealthCursor library
+import { StealthCursor } from '@stealth/cursor';
+
+const cursor = new StealthCursor({
+  mode: 'human',
+  jitter: true,
+  smoothing: 0.85,
+  overshoot: 0.12,
+  velocity: {
+    min: 200,
+    max: 800,
+    curve: 'bezier'
+  }
+});
+
+// Track mouse movement
+cursor.on('move', (event) => {
+  console.log(`Position: ${event.x}, ${event.y}`);
+  console.log(`Velocity: ${event.velocity}px/s`);
+});
+
+// Start tracking
+cursor.start();</code></pre>
+            <br>
+            <pre style="background: #0d1117; color: #c9d1d9; padding: 1.5rem; border-radius: 8px; overflow-x: auto;"><code>// Configuration options
+const config = {
+  // Human-like behavior
+  humanBehavior: {
+    microJitter: true,
+    overshootProbability: 0.15,
+    correctionDelay: [50, 200], // ms
+    fatigueModel: 'lognormal'
+  },
+  
+  // Detection evasion
+  evasion: {
+    randomizeTiming: true,
+    smoothAcceleration: true,
+    naturalDeceleration: true,
+    avoidPatterns: true
+  },
+  
+  // Performance
+  performance: {
+    throttleMs: 16, // 60fps
+    batchSize: 10,
+    asyncProcessing: true
+  }
+};</code></pre>
+        </div>
+
+        <div class="section" id="data-table">
+            <h2>Data Table</h2>
+            <div style="overflow-x: auto; margin-top: 1rem;">
+                <table style="width: 100%; border-collapse: collapse; background: rgba(39, 39, 42, 0.6); border-radius: 8px; overflow: hidden;">
+                    <thead>
+                        <tr style="background: rgba(96, 165, 250, 0.2); color: #60a5fa;">
+                            <th style="padding: 1rem; text-align: left; border-bottom: 1px solid rgba(96, 165, 250, 0.3);">ID</th>
+                            <th style="padding: 1rem; text-align: left; border-bottom: 1px solid rgba(96, 165, 250, 0.3);">Name</th>
+                            <th style="padding: 1rem; text-align: left; border-bottom: 1px solid rgba(96, 165, 250, 0.3);">Email</th>
+                            <th style="padding: 1rem; text-align: left; border-bottom: 1px solid rgba(96, 165, 250, 0.3);">Role</th>
+                            <th style="padding: 1rem; text-align: left; border-bottom: 1px solid rgba(96, 165, 250, 0.3);">Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">1</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">Alice Johnson</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">alice@example.com</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">Admin</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);"><span class="badge" style="background: rgba(16,185,129,0.2); color: #10b981;">Active</span></td></tr>
+                        <tr><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">2</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">Bob Smith</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">bob@example.com</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">Editor</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);"><span class="badge" style="background: rgba(16,185,129,0.2); color: #10b981;">Active</span></td></tr>
+                        <tr><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">3</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">Carol White</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">carol@example.com</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">Viewer</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);"><span class="badge" style="background: rgba(245,158,11,0.2); color: #f59e0b;">Pending</span></td></tr>
+                        <tr><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">4</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">David Brown</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">david@example.com</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">Admin</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);"><span class="badge" style="background: rgba(16,185,129,0.2); color: #10b981;">Active</span></td></tr>
+                        <tr><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">5</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">Eva Martinez</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">eva@example.com</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">Editor</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);"><span class="badge" style="background: rgba(239,68,68,0.2); color: #ef4444;">Inactive</span></td></tr>
+                        <tr><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">6</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">Frank Wilson</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">frank@example.com</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">Viewer</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);"><span class="badge" style="background: rgba(16,185,129,0.2); color: #10b981;">Active</span></td></tr>
+                        <tr><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">7</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">Grace Lee</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">grace@example.com</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">Admin</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);"><span class="badge" style="background: rgba(16,185,129,0.2); color: #10b981;">Active</span></td></tr>
+                        <tr><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">8</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">Henry Taylor</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">henry@example.com</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">Editor</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);"><span class="badge" style="background: rgba(245,158,11,0.2); color: #f59e0b;">Pending</span></td></tr>
+                        <tr><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">9</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">Ivy Chen</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">ivy@example.com</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);">Viewer</td><td style="padding: 0.75rem 1rem; border-bottom: 1px solid rgba(255,255,255,0.1);"><span class="badge" style="background: rgba(16,185,129,0.2); color: #10b981;">Active</span></td></tr>
+                        <tr><td style="padding: 0.75rem 1rem;">10</td><td style="padding: 0.75rem 1rem;">Jack Davis</td><td style="padding: 0.75rem 1rem;">jack@example.com</td><td style="padding: 0.75rem 1rem;">Admin</td><td style="padding: 0.75rem 1rem;"><span class="badge" style="background: rgba(239,68,68,0.2); color: #ef4444;">Inactive</span></td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="section" id="accordion">
+            <h2>Accordion</h2>
+            <details style="background: rgba(39, 39, 42, 0.6); border: 1px solid rgba(96, 165, 250, 0.2); border-radius: 8px; margin-top: 1rem; padding: 1rem;">
+                <summary style="cursor: pointer; font-weight: 600; color: #60a5fa;">What is StealthCursor?</summary>
+                <p style="margin-top: 0.75rem; color: #a1a1aa;">StealthCursor is a library for simulating human-like mouse movements in automated browser interactions. It helps bypass bot detection systems by mimicking natural cursor behavior.</p>
+            </details>
+            <details style="background: rgba(39, 39, 42, 0.6); border: 1px solid rgba(96, 165, 250, 0.2); border-radius: 8px; margin-top: 0.5rem; padding: 1rem;">
+                <summary style="cursor: pointer; font-weight: 600; color: #60a5fa;">How does the jitter system work?</summary>
+                <p style="margin-top: 0.75rem; color: #a1a1aa;">The jitter system uses Ornstein-Uhlenbeck processes to generate correlated noise that mimics human hand tremor. It adds micro-movements to the cursor position at each frame.</p>
+            </details>
+            <details style="background: rgba(39, 39, 42, 0.6); border: 1px solid rgba(96, 165, 250, 0.2); border-radius: 8px; margin-top: 0.5rem; padding: 1rem;">
+                <summary style="cursor: pointer; font-weight: 600; color: #60a5fa;">Can I customize the movement patterns?</summary>
+                <p style="margin-top: 0.75rem; color: #a1a1aa;">Yes! You can configure velocity curves, jitter intensity, overshoot probability, and correction delays. Each parameter can be tuned to match different human behavior profiles.</p>
+            </details>
+            <details style="background: rgba(39, 39, 42, 0.6); border: 1px solid rgba(96, 165, 250, 0.2); border-radius: 8px; margin-top: 0.5rem; padding: 1rem;">
+                <summary style="cursor: pointer; font-weight: 600; color: #60a5fa;">What browsers are supported?</summary>
+                <p style="margin-top: 0.75rem; color: #a1a1aa;">StealthCursor works with Chromium-based browsers (Chrome, Edge, Brave) via Playwright or Puppeteer. Firefox support is experimental.</p>
+            </details>
+            <details style="background: rgba(39, 39, 42, 0.6); border: 1px solid rgba(96, 165, 250, 0.2); border-radius: 8px; margin-top: 0.5rem; padding: 1rem;">
+                <summary style="cursor: pointer; font-weight: 600; color: #60a5fa;">Is there performance overhead?</summary>
+                <p style="margin-top: 0.75rem; color: #a1a1aa;">Minimal. The library is optimized for 60fps operation with batched event processing. Typical overhead is less than 2ms per frame on modern hardware.</p>
+            </details>
+        </div>
+
+        <div class="section" id="timeline">
+            <h2>Project Timeline</h2>
+            <div style="border-left: 2px solid rgba(96, 165, 250, 0.3); margin-top: 1.5rem; padding-left: 2rem;">
+                <div style="margin-bottom: 2rem; position: relative;">
+                    <div style="position: absolute; left: -2.6rem; top: 0; width: 12px; height: 12px; background: #60a5fa; border-radius: 50%;"></div>
+                    <div style="color: #60a5fa; font-size: 0.875rem; font-weight: 600;">January 2024</div>
+                    <div style="font-weight: 600; margin: 0.25rem 0;">Project Kickoff</div>
+                    <div style="color: #a1a1aa; font-size: 0.9rem;">Initial architecture design and team assembly.</div>
+                </div>
+                <div style="margin-bottom: 2rem; position: relative;">
+                    <div style="position: absolute; left: -2.6rem; top: 0; width: 12px; height: 12px; background: #a78bfa; border-radius: 50%;"></div>
+                    <div style="color: #a78bfa; font-size: 0.875rem; font-weight: 600;">March 2024</div>
+                    <div style="font-weight: 600; margin: 0.25rem 0;">Alpha Release</div>
+                    <div style="color: #a1a1aa; font-size: 0.9rem;">Core movement engine and basic jitter system.</div>
+                </div>
+                <div style="margin-bottom: 2rem; position: relative;">
+                    <div style="position: absolute; left: -2.6rem; top: 0; width: 12px; height: 12px; background: #10b981; border-radius: 50%;"></div>
+                    <div style="color: #10b981; font-size: 0.875rem; font-weight: 600;">June 2024</div>
+                    <div style="font-weight: 600; margin: 0.25rem 0;">Beta Release</div>
+                    <div style="color: #a1a1aa; font-size: 0.9rem;">Human behavior models and detection evasion.</div>
+                </div>
+                <div style="margin-bottom: 2rem; position: relative;">
+                    <div style="position: absolute; left: -2.6rem; top: 0; width: 12px; height: 12px; background: #f59e0b; border-radius: 50%;"></div>
+                    <div style="color: #f59e0b; font-size: 0.875rem; font-weight: 600;">September 2024</div>
+                    <div style="font-weight: 600; margin: 0.25rem 0;">Release Candidate</div>
+                    <div style="color: #a1a1aa; font-size: 0.9rem;">Performance optimization and comprehensive testing.</div>
+                </div>
+                <div style="margin-bottom: 2rem; position: relative;">
+                    <div style="position: absolute; left: -2.6rem; top: 0; width: 12px; height: 12px; background: #ef4444; border-radius: 50%;"></div>
+                    <div style="color: #ef4444; font-size: 0.875rem; font-weight: 600;">December 2024</div>
+                    <div style="font-weight: 600; margin: 0.25rem 0;">v1.0 Stable Release</div>
+                    <div style="color: #a1a1aa; font-size: 0.9rem;">Production-ready with full documentation.</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="section" id="pricing">
+            <h2>Pricing Plans</h2>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.5rem; margin-top: 1.5rem;">
+                <div class="card" style="text-align: center;">
+                    <div style="color: #a1a1aa; font-size: 0.875rem; text-transform: uppercase; letter-spacing: 1px;">Starter</div>
+                    <div style="font-size: 3rem; font-weight: 700; color: #60a5fa; margin: 1rem 0;">$9<span style="font-size: 1rem; color: #a1a1aa;">/mo</span></div>
+                    <ul style="list-style: none; text-align: left; margin: 1.5rem 0;">
+                        <li style="padding: 0.5rem 0; border-bottom: 1px solid rgba(255,255,255,0.1);">10,000 movements/mo</li>
+                        <li style="padding: 0.5rem 0; border-bottom: 1px solid rgba(255,255,255,0.1);">Basic jitter</li>
+                        <li style="padding: 0.5rem 0; border-bottom: 1px solid rgba(255,255,255,0.1);">Email support</li>
+                    </ul>
+                    <button style="width: 100%;">Get Started</button>
+                </div>
+                <div class="card" style="text-align: center; border-color: rgba(96, 165, 250, 0.5);">
+                    <div style="color: #60a5fa; font-size: 0.875rem; text-transform: uppercase; letter-spacing: 1px;">Professional</div>
+                    <div style="font-size: 3rem; font-weight: 700; color: #60a5fa; margin: 1rem 0;">$29<span style="font-size: 1rem; color: #a1a1aa;">/mo</span></div>
+                    <ul style="list-style: none; text-align: left; margin: 1.5rem 0;">
+                        <li style="padding: 0.5rem 0; border-bottom: 1px solid rgba(255,255,255,0.1);">100,000 movements/mo</li>
+                        <li style="padding: 0.5rem 0; border-bottom: 1px solid rgba(255,255,255,0.1);">Advanced behavior models</li>
+                        <li style="padding: 0.5rem 0; border-bottom: 1px solid rgba(255,255,255,0.1);">Priority support</li>
+                        <li style="padding: 0.5rem 0; border-bottom: 1px solid rgba(255,255,255,0.1);">API access</li>
+                    </ul>
+                    <button style="width: 100%;">Get Started</button>
+                </div>
+                <div class="card" style="text-align: center;">
+                    <div style="color: #a1a1aa; font-size: 0.875rem; text-transform: uppercase; letter-spacing: 1px;">Enterprise</div>
+                    <div style="font-size: 3rem; font-weight: 700; color: #60a5fa; margin: 1rem 0;">Custom</div>
+                    <ul style="list-style: none; text-align: left; margin: 1.5rem 0;">
+                        <li style="padding: 0.5rem 0; border-bottom: 1px solid rgba(255,255,255,0.1);">Unlimited movements</li>
+                        <li style="padding: 0.5rem 0; border-bottom: 1px solid rgba(255,255,255,0.1);">Custom models</li>
+                        <li style="padding: 0.5rem 0; border-bottom: 1px solid rgba(255,255,255,0.1);">Dedicated support</li>
+                        <li style="padding: 0.5rem 0; border-bottom: 1px solid rgba(255,255,255,0.1);">On-premise option</li>
+                    </ul>
+                    <button style="width: 100%;">Contact Sales</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="section" id="faq">
+            <h2>Frequently Asked Questions</h2>
+            <div style="margin-top: 1rem;">
+                <div style="padding: 1.25rem; background: rgba(39, 39, 42, 0.6); border-radius: 8px; margin-bottom: 1rem;">
+                    <div style="font-weight: 600; color: #60a5fa; margin-bottom: 0.5rem;">Q: How accurate is the human behavior simulation?</div>
+                    <div style="color: #a1a1aa;">Our models are trained on millions of real mouse movement samples. In blind tests, our movements are indistinguishable from human input 98.7% of the time.</div>
+                </div>
+                <div style="padding: 1.25rem; background: rgba(39, 39, 42, 0.6); border-radius: 8px; margin-bottom: 1rem;">
+                    <div style="font-weight: 600; color: #60a5fa; margin-bottom: 0.5rem;">Q: Can detection systems identify StealthCursor?</div>
+                    <div style="color: #a1a1aa;">We continuously update our evasion techniques. Our library passes all major bot detection services including Cloudflare, PerimeterX, and DataDome.</div>
+                </div>
+                <div style="padding: 1.25rem; background: rgba(39, 39, 42, 0.6); border-radius: 8px; margin-bottom: 1rem;">
+                    <div style="font-weight: 600; color: #60a5fa; margin-bottom: 0.5rem;">Q: What programming languages are supported?</div>
+                    <div style="color: #a1a1aa;">Official SDKs are available for JavaScript/TypeScript and Python. Community bindings exist for Go, Rust, and Java.</div>
+                </div>
+                <div style="padding: 1.25rem; background: rgba(39, 39, 42, 0.6); border-radius: 8px; margin-bottom: 1rem;">
+                    <div style="font-weight: 600; color: #60a5fa; margin-bottom: 0.5rem;">Q: Is there a free trial?</div>
+                    <div style="color: #a1a1aa;">Yes! The Starter plan includes 1,000 free movements per month. No credit card required.</div>
+                </div>
+                <div style="padding: 1.25rem; background: rgba(39, 39, 42, 0.6); border-radius: 8px;">
+                    <div style="font-weight: 600; color: #60a5fa; margin-bottom: 0.5rem;">Q: How do I integrate with my existing automation?</div>
+                    <div style="color: #a1a1aa;">Simply import the library and wrap your existing mouse actions. See our quickstart guide for step-by-step instructions.</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="section" id="newsletter">
+            <h2>Stay Updated</h2>
+            <p style="color: #a1a1aa; margin-bottom: 1.5rem;">Subscribe to our newsletter for the latest updates, tips, and releases.</p>
+            <div style="display: flex; gap: 1rem; flex-wrap: wrap;">
+                <input type="email" placeholder="Enter your email" style="flex: 1; min-width: 250px; padding: 0.75rem 1rem; background: rgba(39, 39, 42, 0.8); border: 1px solid rgba(96, 165, 250, 0.3); border-radius: 6px; color: #e4e4e7; font-size: 1rem;">
+                <button>Subscribe</button>
+            </div>
+            <div style="margin-top: 1.5rem; display: flex; gap: 1.5rem; flex-wrap: wrap;">
+                <label style="display: flex; align-items: center; gap: 0.5rem; color: #a1a1aa; cursor: pointer;">
+                    <input type="checkbox" checked style="width: 18px; height: 18px;"> Product updates
+                </label>
+                <label style="display: flex; align-items: center; gap: 0.5rem; color: #a1a1aa; cursor: pointer;">
+                    <input type="checkbox" style="width: 18px; height: 18px;"> Technical articles
+                </label>
+                <label style="display: flex; align-items: center; gap: 0.5rem; color: #a1a1aa; cursor: pointer;">
+                    <input type="checkbox" style="width: 18px; height: 18px;"> Community news
+                </label>
+            </div>
+        </div>
+
+        <div class="section" id="footer" style="text-align: center; padding: 3rem 2rem;">
+            <div style="font-size: 1.5rem; font-weight: 700; color: #60a5fa; margin-bottom: 1rem;">StealthCursor</div>
+            <p style="color: #a1a1aa; margin-bottom: 2rem;">Human-like cursor movements for automated interactions.</p>
+            <div style="display: flex; justify-content: center; gap: 2rem; flex-wrap: wrap; margin-bottom: 2rem;">
+                <a href="#" style="color: #60a5fa; text-decoration: none;">Documentation</a>
+                <a href="#" style="color: #60a5fa; text-decoration: none;">GitHub</a>
+                <a href="#" style="color: #60a5fa; text-decoration: none;">Discord</a>
+                <a href="#" style="color: #60a5fa; text-decoration: none;">Twitter</a>
+                <a href="#" style="color: #60a5fa; text-decoration: none;">Blog</a>
+            </div>
+            <div style="color: #52525b; font-size: 0.875rem; border-top: 1px solid rgba(96, 165, 250, 0.2); padding-top: 2rem;">
+                &copy; 2024 StealthCursor. All rights reserved.
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // Drag and drop functionality
+        const draggables = document.querySelectorAll('.draggable');
+        const dropZone = document.getElementById('drop-zone');
+
+        draggables.forEach(draggable => {
+            draggable.addEventListener('dragstart', (e) => {
+                e.dataTransfer.setData('text/plain', e.target.id);
+            });
+        });
+
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('drag-over');
+        });
+
+        dropZone.addEventListener('dragleave', () => {
+            dropZone.classList.remove('drag-over');
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            const id = e.dataTransfer.getData('text/plain');
+            const element = document.getElementById(id);
+            dropZone.textContent = `Dropped: ${element.textContent}`;
+            dropZone.classList.remove('drag-over');
+        });
+
+        // Coordinate tracking
+        const sx = document.getElementById('sx');
+        const sy = document.getElementById('sy');
+        const cx = document.getElementById('cx');
+        const cy = document.getElementById('cy');
+        const px = document.getElementById('px');
+        const py = document.getElementById('py');
+        const mx = document.getElementById('mx');
+        const my = document.getElementById('my');
+
+        document.addEventListener('mousemove', (e) => {
+            sx.textContent = e.screenX;
+            sy.textContent = e.screenY;
+            cx.textContent = e.clientX;
+            cy.textContent = e.clientY;
+            px.textContent = e.pageX;
+            py.textContent = e.pageY;
+            mx.textContent = e.movementX;
+            my.textContent = e.movementY;
+        });
+
+        // Toggle coordinates panel
+        const toggleBtn = document.getElementById('toggle-coords');
+        const coordsPanel = document.getElementById('coords-panel');
+
+        toggleBtn.addEventListener('click', () => {
+            if (coordsPanel.style.display === 'none') {
+                coordsPanel.style.display = 'block';
+                toggleBtn.textContent = '▲ Coordinates';
+            } else {
+                coordsPanel.style.display = 'none';
+                toggleBtn.textContent = '▼ Coordinates';
+            }
+        });
+
+        // DEBUGGING EVENT LISTENERS
+        
+        window.addEventListener("wheel", (e) => {
+            console.log(`WHEEL ==================>`, {
+                deltaY: e.deltaY,
+                scrollY: window.scrollY,
+                //timeStamp: e.timeStamp,
+                //isTrusted: e.isTrusted,
+            });
+        });
+
+        let isScrolling = false;
+        let lastY = window.scrollY;
+        window.addEventListener("scroll", (e) => {
+            if (!isScrolling) {
+                isScrolling = true;
+                console.log("===== SCROLL START =====");
+            }
+
+            const currentY = window.scrollY;
+            const deltaY = currentY - lastY;
+
+            console.log(`Scroll: `, { 
+                deltaY, 
+                scrollY: currentY, 
+                //type: e.type,
+                //target: e.target,
+                //currentTarget: e.currentTarget,
+                //timeStamp: e.timeStamp,
+                //isTrusted: e.isTrusted,
+                //bubbles: e.bubbles,
+                //cancelable: e.cancelable,
+                //defaultPrevented: e.defaultPrevented,
+                //eventPhase: e.eventPhase
+            });
+        
+            lastY = currentY;
+        });
+
+        window.addEventListener("scrollend", () => {
+            isScrolling = false;
+            console.log("===== SCROLL END =====");
+            console.log("");
+        });
+    </script>
+</body>
+
+</html>

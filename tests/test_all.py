@@ -404,7 +404,6 @@ class TestScrollContext:
         assert ScrollContext.SCANNING == "scanning"
         assert ScrollContext.SKIMMING == "skimming"
         assert ScrollContext.SCROLLING == "scrolling"
-        assert ScrollContext.HESITATING == "hesitating"
 
     def test_is_str(self):
         assert isinstance(ScrollContext.READING, str)
@@ -412,7 +411,7 @@ class TestScrollContext:
 
     def test_all_members(self):
         members = list(ScrollContext)
-        assert len(members) == 5
+        assert len(members) == 4
 
     def test_from_value(self):
         assert ScrollContext("reading") is ScrollContext.READING
@@ -481,6 +480,36 @@ class TestCircadian:
 # ═══════════════════════════════════════════════════════════════════════
 
 
+class MockCDPSession:
+    """Mock CDP session that tracks synthesizeScrollGesture calls."""
+
+    def __init__(self, page):
+        self.page = page
+        self.events = []
+
+    async def send(self, method, params=None):
+        self.events.append((method, params))
+        if method == "Input.synthesizeScrollGesture" and params and self.page:
+            # CDP: negative yDistance scrolls DOWN (scroller sends -int(delta_y)).
+            # Mock must mirror real browser: scrollY += -yDistance.
+            y_distance = params.get("yDistance", 0)
+            new_y = self.page.scroll_y - y_distance
+            max_scroll = max(0, self.page.total_height - 720)
+            self.page.scroll_y = max(0, min(new_y, max_scroll))
+
+
+class MockContext:
+    """Mock Playwright BrowserContext for CDP session creation."""
+
+    def __init__(self, page):
+        self.page = page
+        self._session = None
+
+    async def new_cdp_session(self, page):
+        self._session = MockCDPSession(page)
+        return self._session
+
+
 class MockPage:
     """Minimal mock of a Playwright Page for testing scroller logic."""
 
@@ -490,9 +519,12 @@ class MockPage:
         self.total_height = 5000.0
         self.mouse = MockMouse(self)
         self._eval_count = 0
+        self.context = MockContext(self)
 
-    async def evaluate(self, expr):
+    async def evaluate(self, expr, *args):
         self._eval_count += 1
+        if "userAgent" in expr:
+            return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
         # Check specific patterns first — order matters because some JS
         # contains multiple keywords (e.g. viewport text extraction has
         # scrollY, scrollHeight, innerText, AND innerHeight).
@@ -629,25 +661,26 @@ class TestHumanScroller:
         short_pauses = sum(1 for p in pauses if p < 0.5)
         assert short_pauses > 100  # At least ~20% should be short
 
-    def test_execute_smooth_scroll_returns_actual(self):
+    def test__execute_movement_returns_actual(self):
         page = MockPage()
         s = HumanScroller(page)
         e = ScrollEvent(100, 0.3, 0.1, 1)
         actual = run_async(
-            s.execute_smooth_scroll(e)
+            s._execute_movement(e)
         )
         assert isinstance(actual, float)
-        assert len(page.mouse.events) > 0
-        # Should have wheel events
-        wheel_events = [ev for ev in page.mouse.events if ev[0] == "wheel"]
-        assert len(wheel_events) > 5
+        # CDP synthesizeScrollGesture fires real scroll events
+        cdp_session = page.context._session
+        assert cdp_session is not None
+        scroll_events = [ev for ev in cdp_session.events if ev[0] == "Input.synthesizeScrollGesture"]
+        assert len(scroll_events) >= 1
 
-    def test_execute_smooth_scroll_no_debug_output(self, capsys):
+    def test__execute_movement_no_debug_output(self, capsys):
         page = MockPage()
         s = HumanScroller(page)
         e = ScrollEvent(50, 0.2, 0.1, 1)
         run_async(
-            s.execute_smooth_scroll(e)
+            s._execute_movement(e)
         )
         captured = capsys.readouterr()
         assert "[drag_scroll]" not in captured.out
@@ -661,17 +694,22 @@ class TestHumanScroller:
         result = run_async(
             s.scroll(distance=500)
         )
-        # scroll() scrolls exactly the requested distance.
-        # Small overshoot (±5%) is acceptable due to OU jitter.
-        assert 475 <= result <= 525
+        # scroll() scrolls approximately the requested distance.
+        # Humans don't target exact pixels; ±8% tolerance matches the
+        # overshoot_tolerance in scroll() (no JS scrollTo correction).
+        assert 440 <= result <= 540
 
-    def test_scroll_to_bottom_uses_dom_cache(self, capsys):
+    def test_scroll_to_bottom_uses_dom_cache(self, capsys, monkeypatch):
+        # Mock asyncio.sleep so frame loop runs instantly
+        async def _noop_sleep(_):
+            pass
+        monkeypatch.setattr(asyncio, "sleep", _noop_sleep)
         page = MockPage()
         s = HumanScroller(page)
         s._fatigue = None
         s._first_scroll = False
         run_async(
-            s.scroll_to_bottom()
+            s.scroll_to_bottom(context=ScrollContext.SCROLLING)
         )
         captured = capsys.readouterr()
         # No debug output
@@ -682,24 +720,6 @@ class TestHumanScroller:
         h1 = _content_hash("test content")
         h2 = _content_hash("test content")
         assert h1 == h2
-
-    def test_direction_persistence(self):
-        """_pick_direction should show persistence (same direction bias)."""
-        page = MockPage()
-        s = HumanScroller(page)
-        # Force all preferred directions to 1
-        random.seed(42)
-        results = [s._pick_direction(preferred=1) for _ in range(50)]
-        down_count = sum(1 for r in results if r == 1)
-        # With persistence, should be > 50% same direction
-        assert down_count > 25
-
-    def test_direction_history_bounded(self):
-        page = MockPage()
-        s = HumanScroller(page)
-        for _ in range(20):
-            s._pick_direction(preferred=1)
-        assert len(s._direction_history) <= 8
 
     def test_mouse_drag_scroll_no_debug_output(self, capsys):
         page = MockPage()
@@ -815,27 +835,19 @@ class TestHumanScroller:
         )
         assert result >= 5
 
-    def test_execute_smooth_scroll_makes_wheel_calls(self):
+    def test__execute_movement_makes_wheel_calls(self):
         page = MockPage()
         s = HumanScroller(page)
         e = ScrollEvent(200, 0.5, 0.1, 1)
         run_async(
-            s.execute_smooth_scroll(e)
+            s._execute_movement(e)
         )
-        wheel_events = [ev for ev in page.mouse.events if ev[0] == "wheel"]
-        assert len(wheel_events) >= 10  # At least 10 steps
+        # CDP synthesizeScrollGesture (200px = 2 notches at 100px each)
+        cdp_session = page.context._session
+        assert cdp_session is not None
+        scroll_events = [ev for ev in cdp_session.events if ev[0] == "Input.synthesizeScrollGesture"]
+        assert len(scroll_events) >= 2
 
-    def test_execute_with_overshoot_simplified(self):
-        """Simplified overshoot should extend distance and scroll."""
-        page = MockPage()
-        s = HumanScroller(page)
-        e = ScrollEvent(100, 0.3, 0.1, 1)
-        before = len(page.mouse.events)
-        run_async(
-            s._execute_with_overshoot(e)
-        )
-        after = len(page.mouse.events)
-        assert after > before
 
     def test_no_bare_except_in_codebase(self):
         """Ensure no bare 'except:' clauses remain."""
@@ -1104,8 +1116,11 @@ class TestClosedLoopCorrection:
             s.scroll_to_element(locator, max_submovements=5)
         )
         assert result is True
-        wheel_events = [ev for ev in page.mouse.events if ev[0] == "wheel"]
-        assert len(wheel_events) > 0
+        # CDP synthesizeScrollGesture fires real scroll events
+        cdp_session = page.context._session
+        assert cdp_session is not None
+        scroll_events = [ev for ev in cdp_session.events if ev[0] == "Input.synthesizeScrollGesture"]
+        assert len(scroll_events) > 0
 
 
 class TestFatigueLevel:

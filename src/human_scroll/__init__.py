@@ -7,11 +7,6 @@ from .models import ScrollConfig, ScrollContext, ScrollDirection, ScrollEvent
 from .scroller import HumanScroller
 from .trajectory import (
     fitts_time,
-    lognormal_cdf,
-    lognormal_pdf,
-    precompute_lognormal_profile,
-    solve_lognormal_params,
-    fitts_time,
     gaussian_distance,
     lognormal_cdf,
     lognormal_pdf,
@@ -44,9 +39,4 @@ __all__ = [
     "solve_lognormal_params",
     "speed_multiplier",
     "weibull_pause",
-    "fitts_time",
-    "lognormal_cdf",
-    "lognormal_pdf",
-    "precompute_lognormal_profile",
-    "solve_lognormal_params",
 ]
